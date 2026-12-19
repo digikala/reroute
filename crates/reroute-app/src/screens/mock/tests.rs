@@ -445,7 +445,7 @@ fn the_delay_field_takes_digits_and_shows_the_number(cx: &mut TestAppContext) {
         &[("/mocks/a.json", "{}")],
     );
     s.click("mock-delay");
-    s.cx.simulate_keystrokes("cmd-a");
+    s.cx.simulate_keystrokes(&crate::actions::secondary("secondary-a"));
     s.cx.simulate_input("25ms");
     s.cx.run_until_parked();
     assert_eq!(s.draft().delay_ms, 25);
@@ -474,7 +474,7 @@ fn a_file_of_your_own_is_shown_and_can_be_copied_in(cx: &mut TestAppContext) {
         editor.edit(|rule| rule.matcher.url = "api.test/v2/*".into(), cx)
     });
     focus_code(&mut s);
-    s.cx.simulate_keystrokes("cmd-s");
+    s.cx.simulate_keystrokes(&crate::actions::secondary("secondary-s"));
     s.cx.run_until_parked();
     assert!(s.dirty());
     assert_eq!(s.saved()[0].matcher.url, "api.test/*");
@@ -509,7 +509,7 @@ fn save_in_the_editor_writes_the_file(cx: &mut TestAppContext) {
         &[("/mocks/a.json", "{}")],
     );
     focus_code(&mut s);
-    s.cx.simulate_keystrokes("cmd-s");
+    s.cx.simulate_keystrokes(&crate::actions::secondary("secondary-s"));
     s.cx.run_until_parked();
     // Once, though the screen listens for ⌘S too; and also with nothing unsaved, as the
     // editor's own key does.
@@ -517,7 +517,7 @@ fn save_in_the_editor_writes_the_file(cx: &mut TestAppContext) {
     s.cx.simulate_input(" ");
     s.cx.run_until_parked();
     assert!(s.dirty());
-    s.cx.simulate_keystrokes("cmd-s");
+    s.cx.simulate_keystrokes(&crate::actions::secondary("secondary-s"));
     s.cx.run_until_parked();
     assert_eq!(*s.writes.borrow(), 2);
     assert!(!s.dirty());

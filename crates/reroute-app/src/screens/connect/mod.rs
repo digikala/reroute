@@ -939,7 +939,7 @@ mod tests {
         assert_eq!(saves.get(), 1);
 
         // ⌘S there: once, not once per path.
-        cx.simulate_keystrokes("cmd-s");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-s"));
         cx.run_until_parked();
         assert_eq!(saves.get(), 2);
 

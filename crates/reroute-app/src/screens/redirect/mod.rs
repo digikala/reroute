@@ -248,7 +248,7 @@ mod tests {
     fn a_url_in_the_host_field_is_split_over_the_empty_fields_on_blur(cx: &mut TestAppContext) {
         let (screen, cx) = setup(cx, Vec::new());
         click(cx, "leaves-host");
-        cx.simulate_keystrokes("cmd-a backspace");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-a backspace"));
         cx.simulate_input("https://staging.test:8443/v2?x=1");
         cx.run_until_parked();
         assert_eq!(
@@ -290,9 +290,9 @@ mod tests {
     fn save_with_the_focus_in_the_host_field_saves_it_split(cx: &mut TestAppContext) {
         let (screen, cx) = setup(cx, Vec::new());
         click(cx, "leaves-host");
-        cx.simulate_keystrokes("cmd-a backspace");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-a backspace"));
         cx.simulate_input(" http://x.test/v2 ");
-        cx.simulate_keystrokes("cmd-s");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-s"));
         cx.run_until_parked();
         let saved = screen.read_with(cx, |screen, cx| screen.editor.read(cx).rules(cx)[0].clone());
         assert_eq!(
@@ -369,7 +369,7 @@ mod tests {
     fn the_host_field_splits_its_url_as_the_window_loses_the_focus(cx: &mut TestAppContext) {
         let (screen, cx) = setup(cx, Vec::new());
         click(cx, "leaves-host");
-        cx.simulate_keystrokes("cmd-a backspace");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-a backspace"));
         cx.simulate_input("https://staging.test/v2");
         cx.run_until_parked();
         assert_eq!(draft(&screen, cx).to_host, "https://staging.test/v2");

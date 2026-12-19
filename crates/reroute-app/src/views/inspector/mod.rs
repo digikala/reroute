@@ -2239,7 +2239,7 @@ mod tests {
         }
 
         // ⌘F there is the pane's own find box, with its count.
-        cx.simulate_keystrokes("cmd-f");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-f"));
         cx.run_until_parked();
         let inspector = inspector(&harness, cx);
         let input_focused = inspector.update_in(cx, |inspector, window, cx| {

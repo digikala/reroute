@@ -675,7 +675,7 @@ mod tests {
         assert!(!screen.read_with(cx, |screen, cx| screen.editor.read(cx).dirty(cx)));
 
         click(cx, "script-code");
-        cx.simulate_keystrokes("cmd-s");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-s"));
         cx.run_until_parked();
         assert_eq!(
             stores.ui.read_with(cx, |ui, _| ui.toast.clone()).as_deref(),
@@ -778,10 +778,10 @@ mod tests {
         click(cx, "store-row-1");
         assert_eq!(selected_key(&screen, cx).as_deref(), Some("hits"));
         click(cx, "store-editor");
-        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-a"));
         cx.simulate_input("[4, 2]");
         cx.run_until_parked();
-        cx.simulate_keystrokes("cmd-s");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-s"));
         cx.run_until_parked();
         assert_eq!(
             host_core(cx).engine.kv().get("hits"),
@@ -792,7 +792,7 @@ mod tests {
         assert!(toast(&stores, cx).is_none());
 
         // What is not JSON is said under the editor, and the store keeps its value.
-        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-a"));
         cx.simulate_input("{oops");
         cx.run_until_parked();
         click(cx, "store-save");

@@ -1211,11 +1211,11 @@ mod tests {
         // The HTTP colours went with the language.
         assert!(code.read_with(cx, |code, cx| code.http_marks.get_ranges(cx).is_empty()));
 
-        cx.simulate_keystrokes("cmd-z");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-z"));
         cx.run_until_parked();
         assert_ne!(value(&code, cx), "HTTP/1.1 200 OK\n\nxy");
         for _ in 0..10 {
-            cx.simulate_keystrokes("cmd-z");
+            cx.simulate_keystrokes(&crate::actions::secondary("secondary-z"));
         }
         cx.run_until_parked();
         assert_eq!(value(&code, cx), "{}");
@@ -1227,7 +1227,7 @@ mod tests {
         let (_, code, cx) = view(cx, editable(BodyLanguage::Text), text);
         focus_editor(&code, cx);
         // First text: nothing to undo.
-        cx.simulate_keystrokes("cmd-z");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-z"));
         cx.run_until_parked();
         assert_eq!(value(&code, cx), text);
 
@@ -1244,7 +1244,7 @@ mod tests {
         let cursor = code.read_with(cx, |code, cx| code.editor.read(cx).selected_range());
         assert_eq!(cursor, 18..18);
 
-        cx.simulate_keystrokes("cmd-z");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-z"));
         cx.run_until_parked();
         assert_eq!(value(&code, cx), text);
     }
@@ -1266,13 +1266,13 @@ mod tests {
 
         // ⌘/ comments the line, and again takes the comment away; one ⌘Z each.
         focus_editor(&code, cx);
-        cx.simulate_keystrokes("cmd-/");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-/"));
         cx.run_until_parked();
         assert_eq!(value(&code, cx), "// a\n");
-        cx.simulate_keystrokes("cmd-/");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-/"));
         cx.run_until_parked();
         assert_eq!(value(&code, cx), "a\n");
-        cx.simulate_keystrokes("cmd-z");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-z"));
         cx.run_until_parked();
         assert_eq!(value(&code, cx), "// a\n");
     }

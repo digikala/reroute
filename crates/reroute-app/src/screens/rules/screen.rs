@@ -996,7 +996,7 @@ mod tests {
         );
         // An empty name is no name.
         click(cx, "rule-title");
-        cx.simulate_keystrokes("cmd-a backspace enter");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-a backspace enter"));
         cx.run_until_parked();
         assert!(editor.read_with(cx, |editor, _| editor.draft().unwrap().name == "Untitled"));
     }
@@ -1019,7 +1019,7 @@ mod tests {
             })
         };
         assert!(in_screen(cx));
-        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-n"));
         assert!(editor.read_with(cx, |editor, _| editor.is_new()));
 
         // The name field goes with Enter; ⌘N still reaches the screen and asks first.
@@ -1032,7 +1032,7 @@ mod tests {
             cx.run_until_parked();
         }
         assert!(in_screen(cx));
-        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-n"));
         assert!(editor.read_with(cx, |editor, _| editor.pending()));
     }
 
@@ -1107,7 +1107,7 @@ mod tests {
         let (_, editor, cx) = setup(cx);
         click(cx, "rule-title");
         cx.simulate_input("Search");
-        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-n"));
         cx.run_until_parked();
         assert!(editor.read_with(cx, |editor, _| editor.is_new()));
         assert_eq!(name_of(&editor, cx), "Untitled");

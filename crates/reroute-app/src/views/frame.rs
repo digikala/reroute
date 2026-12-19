@@ -688,7 +688,7 @@ mod tests {
                 view.update_in(cx, |_, window, cx| window.simulate_next_frame(cx));
                 cx.run_until_parked();
             }
-            cx.simulate_keystrokes("cmd-k");
+            cx.simulate_keystrokes(&crate::actions::secondary("secondary-k"));
             view.read_with(cx, |this, _| this.toggles)
         };
         // The bug: with the focus on nothing on screen, ⌘K finds no binding.

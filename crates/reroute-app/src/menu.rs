@@ -307,7 +307,10 @@ mod tests {
         let MenuItem::Submenu(theme) = &menus[3].items[2] else {
             panic!("theme submenu")
         };
-        assert_eq!(names(theme).last().unwrap(), "Match macOS [x]");
+        assert_eq!(
+            names(theme).last().unwrap(),
+            &format!("Match {} [x]", reroute_logic::platform::OS)
+        );
     }
 
     #[test]

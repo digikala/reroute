@@ -543,7 +543,7 @@ mod tests {
     fn a_port_field_takes_digits_only(cx: &mut TestAppContext) {
         let (_, screen, cx) = setup(cx, vec![port("a", 4000, false)], None);
         click(cx, "expose-local-port");
-        cx.simulate_keystrokes("cmd-a backspace");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-a backspace"));
         cx.simulate_input("8a0");
         cx.run_until_parked();
         assert_eq!(draft(&screen, cx).local_port, 80);
@@ -560,7 +560,7 @@ mod tests {
     fn a_host_pasted_as_a_url_is_taken_apart_when_left(cx: &mut TestAppContext) {
         let (_, screen, cx) = setup(cx, vec![port("a", 4000, false)], None);
         click(cx, "expose-remote-host");
-        cx.simulate_keystrokes("cmd-a backspace");
+        cx.simulate_keystrokes(&crate::actions::secondary("secondary-a backspace"));
         cx.simulate_input("https://api.test:8443/v1");
         cx.run_until_parked();
         assert_eq!(draft(&screen, cx).remote_host, "https://api.test:8443/v1");

@@ -66,6 +66,20 @@ impl MenuCommand {
     }
 }
 
+/// For tests: `keys` as `simulate_keystrokes` takes them, with each `secondary-` as the
+/// modifier it is on this platform (⌘ on macOS, Ctrl elsewhere). gpui's test context
+/// parses keystrokes without a platform and rejects `secondary-`, and a test that
+/// presses ⌘S reaches no binding on Windows.
+#[cfg(test)]
+pub fn secondary(keys: &str) -> String {
+    let modifier = if cfg!(target_os = "macos") {
+        "cmd-"
+    } else {
+        "ctrl-"
+    };
+    keys.replace("secondary-", modifier)
+}
+
 /// Where the ⌥ verbs apply: on capture and Trace, not while typing, not in the command
 /// bar (App.tsx: "With Option held, a letter typed into a field is a character of its
 /// own"). A select counts as typing too (`isTyping`); gpui-component's keeps the focus
