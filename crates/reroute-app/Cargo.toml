@@ -16,13 +16,13 @@ path = "src/main.rs"
 [features]
 # D2 (ARCHITECTURE.md §11). On by default: the Metal shaders compile when the app starts,
 # so building needs only the Command Line Tools. A build machine with full Xcode turns it
-# off (`--no-default-features`) and gpui-pre-apple's build.rs compiles them ahead of time
+# off (`--no-default-features`) and gpui_platform_apple's build.rs compiles them ahead of time
 # with `xcrun metal`. Cargo features only add, so the switch has to live here and not in
 # the gpui_platform line below. No effect on Windows.
 default = ["runtime-shaders"]
 runtime-shaders = ["gpui_platform/runtime_shaders"]
 
-# The gpui-pre and gpui-component crates are pinned exactly, in the workspace manifest.
+# The gpui and gpui-component crates are pinned exactly, in the workspace manifest.
 [dependencies]
 gpui = { workspace = true }
 # font-kit only. The Metal shaders: see the `runtime-shaders` feature above.
@@ -74,7 +74,7 @@ dirs = "7"
 # WP17: the pairing code of Exposed ports (qrcode.react), drawn as rects.
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
 
-# build.rs: links packaging/icon.ico into Reroute.exe. The version gpui-pre uses.
+# build.rs: links packaging/icon.ico into Reroute.exe. The version gpui uses.
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3.0"
 
@@ -83,6 +83,6 @@ embed-resource = "3.0"
 gpui = { workspace = true, features = ["test-support"] }
 
 # widgets/text_input.rs: CoreText as the tests' text system, so they shape real Persian;
-# the test platform's own lays every line out left to right. The version gpui-pre uses.
+# the test platform's own lays every line out left to right. The version gpui uses.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_apple = { package = "gpui-pre-apple", version = "=0.3.15" }
+gpui_apple = { package = "gpui_platform_apple", version = "=0.3.0" }

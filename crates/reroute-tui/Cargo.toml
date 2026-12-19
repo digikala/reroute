@@ -50,7 +50,7 @@ unicode-width = "0.2"
 # WP8. The code view's colours: the grammars the app's code view registers (JSON, HTML,
 # JavaScript, XML), at the versions in the lockfile, queried with tree-sitter itself.
 # tree-sitter-highlight is not in the lockfile; its job here is one query loop.
-tree-sitter = "0.26"
+tree-sitter = "0.27"
 tree-sitter-json = "0.24"
 tree-sitter-html = "0.23"
 tree-sitter-javascript = "0.23"

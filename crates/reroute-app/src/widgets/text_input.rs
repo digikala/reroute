@@ -246,11 +246,257 @@ mod tests {
     }
 }
 
+/// On Windows only: Persian as DirectWrite shapes it. gpui's Windows platform places a
+/// right-to-left run and its glyphs right to left, and the patched line layout
+/// (vendor/README.md) puts the caret and a press where the text is shown. Each is checked
+/// in Segoe UI, which has the Persian letters, and in Consolas, which has not: each word
+/// is then a run of its own in a fallback font, with the spaces between them in Consolas.
+#[cfg(all(test, target_os = "windows"))]
+mod direct_write_tests {
+    use std::sync::Arc;
+
+    use gpui::{px, Font, PlatformTextSystem, TextRun, TextSystem, WindowTextSystem};
+
+    /// The text system of the app on Windows: DirectWrite. gpui keeps the type to itself,
+    /// and its headless platform has a text system that shapes nothing, so this is the
+    /// windowed platform's, with no window opened. One for each test's thread.
+    fn direct_write() -> Arc<dyn PlatformTextSystem> {
+        thread_local! {
+            static TEXT_SYSTEM: Arc<dyn PlatformTextSystem> =
+                gpui_platform::current_platform(false).text_system();
+        }
+        TEXT_SYSTEM.with(Arc::clone)
+    }
+
+    #[test]
+    fn right_to_left_runs_are_placed_right_to_left() {
+        check_right_to_left("Segoe UI");
+        check_right_to_left("Consolas");
+    }
+
+    #[test]
+    fn carets_follow_right_to_left_text_as_it_is_shown() {
+        check_carets("Segoe UI");
+        check_carets("Consolas");
+    }
+
+    fn check_right_to_left(family: &'static str) {
+        let platform_text_system = direct_write();
+        let font_id = platform_text_system.font_id(&Font {
+            family: family.into(),
+            ..Default::default()
+        });
+        let font_id = font_id.unwrap_or_else(|error| panic!("{family}: {error}"));
+        let layout_of = |text: &str| {
+            platform_text_system.layout_line(
+                text,
+                px(16.0),
+                &[gpui::FontRun {
+                    len: text.len(),
+                    font_id,
+                }],
+            )
+        };
+        let persian = "\u{646}\u{627}\u{645}"; // نام
+        let mixed = format!("ab {persian} cd");
+        let two_words = "\u{646}\u{627}\u{645} \u{62e}\u{627}\u{646}"; // نام خان
+        for text in [persian, mixed.as_str(), two_words] {
+            let layout = layout_of(text);
+            let mut glyphs: Vec<(usize, f32)> = layout
+                .runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter())
+                .map(|glyph| (glyph.index, glyph.position.x.as_f32()))
+                .collect();
+            assert!(!glyphs.is_empty());
+            // Every glyph is inside the line.
+            for &(index, x) in &glyphs {
+                assert!(
+                    x >= -0.01 && x < layout.width.as_f32(),
+                    "{text:?}: glyph of byte {index} at {x}, line width {}",
+                    layout.width
+                );
+            }
+            // Glyphs come left to right, whatever their direction.
+            assert!(
+                glyphs.windows(2).all(|pair| pair[0].1 <= pair[1].1),
+                "{text:?}: not in visual order: {glyphs:?}"
+            );
+            // In byte order, Latin letters move right and Persian letters move left.
+            glyphs.sort_by_key(|&(index, _)| index);
+            let is_persian =
+                |index: usize| text[index..].chars().next().is_some_and(|c| c > '\u{5ff}');
+            for pair in glyphs.windows(2) {
+                let ((first, first_x), (second, second_x)) = (pair[0], pair[1]);
+                if is_persian(first) && is_persian(second) {
+                    assert!(second_x < first_x, "{text:?}: {glyphs:?}");
+                } else if text[first..second].is_ascii() && text.as_bytes()[second].is_ascii() {
+                    assert!(second_x > first_x, "{text:?}: {glyphs:?}");
+                }
+            }
+        }
+        // Two Persian words: the first is on the right, and the space between them goes
+        // right to left as they do.
+        let layout = layout_of(two_words);
+        let mut glyphs: Vec<(usize, f32)> = layout
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter())
+            .map(|glyph| (glyph.index, glyph.position.x.as_f32()))
+            .collect();
+        glyphs.sort_by_key(|&(index, _)| index);
+        assert!(
+            glyphs.windows(2).all(|pair| pair[1].1 < pair[0].1),
+            "{family}: {glyphs:?}"
+        );
+        // In "ab نام cd" the Persian word is between the Latin ones.
+        let layout = layout_of(&mixed);
+        let x_of = |index: usize| {
+            layout
+                .runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter())
+                .find(|glyph| glyph.index == index)
+                .map(|glyph| glyph.position.x.as_f32())
+                .unwrap()
+        };
+        let (b, noon, c) = (x_of(1), x_of(3), x_of(mixed.len() - 2));
+        assert!(b < noon && noon < c, "b {b}, noon {noon}, c {c}");
+    }
+
+    fn check_carets(family: &'static str) {
+        let platform_text_system = direct_write();
+        let font = Font {
+            family: family.into(),
+            ..Default::default()
+        };
+        platform_text_system
+            .font_id(&font)
+            .unwrap_or_else(|error| panic!("{family}: {error}"));
+        let text_system = WindowTextSystem::new(Arc::new(TextSystem::new(platform_text_system)));
+        let shape = |text: &str| {
+            let run = TextRun {
+                len: text.len(),
+                font: font.clone(),
+                ..Default::default()
+            };
+            text_system.shape_line(text.to_string().into(), px(16.0), &[run], None)
+        };
+        // Every caret position from the start of the text, by one key at a time.
+        let walk = |text: &str, left: bool| {
+            let line = shape(text);
+            let mut places = vec![(0, line.x_for_index(0).as_f32())];
+            for _ in 0..text.len() {
+                let at = places.last().unwrap().0;
+                let next = line
+                    .index_beside(at, left, |index| text.is_char_boundary(index))
+                    .unwrap_or_else(|| panic!("{family}, {text:?}: a line with Persian in it"));
+                if next == at {
+                    break;
+                }
+                places.push((next, line.x_for_index(next).as_f32()));
+            }
+            places
+        };
+
+        // Four letters of two bytes each: the first is the rightmost.
+        let word = "\u{633}\u{644}\u{627}\u{645}"; // سلام
+        let line = shape(word);
+        let width = line.width.as_f32();
+        let places = walk(word, true);
+        assert_eq!(
+            places.iter().map(|place| place.0).collect::<Vec<_>>(),
+            [0, 2, 4, 6, 8],
+            "{family}: {places:?}"
+        );
+        assert!(
+            places.windows(2).all(|pair| pair[1].1 < pair[0].1),
+            "{family}: {places:?}"
+        );
+        assert!((places[0].1 - width).abs() < 0.01, "{family}: {places:?}");
+        assert!(places[4].1.abs() < 0.01, "{family}: {places:?}");
+        // Right comes back, and stays at the start of the text.
+        let is_boundary = |index: usize| word.is_char_boundary(index);
+        assert_eq!(
+            line.index_beside(8, false, is_boundary),
+            Some(6),
+            "{family}"
+        );
+        assert_eq!(
+            line.index_beside(0, false, is_boundary),
+            Some(0),
+            "{family}"
+        );
+        // A press on the right end is at the start of the text, one on the left at its end.
+        assert_eq!(line.closest_index_for_x(px(width - 1.0)), 0, "{family}");
+        assert_eq!(line.closest_index_for_x(px(1.0)), 8, "{family}");
+        // A press just beside a caret lands on it.
+        for &(index, x) in &places[1..4] {
+            assert_eq!(line.closest_index_for_x(px(x + 0.5)), index, "{family}");
+            assert_eq!(line.closest_index_for_x(px(x - 0.5)), index, "{family}");
+        }
+
+        // One letter, alone and between spaces: its start is still on its right.
+        let letter = shape("\u{628}"); // ب
+        assert!(letter.x_for_index(2) < letter.x_for_index(0), "{family}");
+        let is_boundary = |index: usize| index.is_multiple_of(2);
+        assert_eq!(
+            letter.index_beside(0, true, is_boundary),
+            Some(2),
+            "{family}"
+        );
+        assert_eq!(
+            letter.index_beside(0, false, is_boundary),
+            Some(0),
+            "{family}"
+        );
+        // a(0) space(1) ب(2..4) space(4) c(5)
+        let spaced = shape("a \u{628} c");
+        assert!(spaced.x_for_index(2) > spaced.x_for_index(1), "{family}");
+        assert!(
+            (spaced.x_for_index(2) - spaced.x_for_index(4)).abs() < px(0.01),
+            "{family}"
+        );
+
+        // A Persian word in left-to-right text, two Persian words, and one with a
+        // ligature (لا) and a zero-width non-joiner: Right, or Left where the line starts
+        // on the right, visits every caret position once, each further on than the last.
+        // The word in left-to-right text has one position fewer: the caret after its
+        // last letter is drawn where the one before its first letter is, as on macOS.
+        for (text, left, shared) in [
+            ("ab \u{633}\u{644}\u{627}\u{645} cd", false, 1),
+            ("\u{646}\u{627}\u{645} \u{62e}\u{627}\u{646}", true, 0),
+            ("\u{633}\u{644}\u{627}\u{645}", true, 0),
+            (
+                "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}",
+                true,
+                0,
+            ),
+        ] {
+            let places = walk(text, left);
+            assert!(
+                places.windows(2).all(|pair| if left {
+                    pair[1].1 < pair[0].1
+                } else {
+                    pair[0].1 < pair[1].1
+                }),
+                "{family}, {text:?}: {places:?}"
+            );
+            assert_eq!(
+                places.len(),
+                text.chars().count() + 1 - shared,
+                "{family}, {text:?}: {places:?}"
+            );
+            assert_eq!(places.last().unwrap().0, text.len(), "{family}, {text:?}");
+        }
+    }
+}
+
 /// The patched maths of gpui's line layout (vendor/README.md), on lines made by hand: a
 /// glyph every 10px, each with the index of its character in the text.
 #[cfg(test)]
 mod line_layout_tests {
-    use gpui::{point, px, FontId, GlyphId, LineLayout, ShapedGlyph, ShapedRun};
+    use gpui::{point, px, FontId, GlyphId, LineLayout, ShapedGlyph, ShapedGlyphs, ShapedRun};
 
     fn glyph_at(x: f32, index: usize) -> ShapedGlyph {
         ShapedGlyph {
@@ -269,7 +515,7 @@ mod line_layout_tests {
             descent: px(4.),
             runs: vec![ShapedRun {
                 font_id: FontId(0),
-                glyphs,
+                glyphs: ShapedGlyphs::from_vec(glyphs),
             }],
             len: 0,
         }

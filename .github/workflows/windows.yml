@@ -1,6 +1,7 @@
-# Builds the Windows x64 app and keeps its zip as an artifact of the run, to try a branch
-# without a release. The Release workflow builds the same zip for a version tag and
-# attaches it to the release. It runs only when asked (Actions → Windows → Run workflow).
+# Tests right-to-left text on Windows, then builds the Windows x64 app and keeps its zip
+# as an artifact of the run, to try a branch without a release. The Release workflow
+# builds the same zip for a version tag and attaches it to the release. It runs only when
+# asked (Actions → Windows → Run workflow).
 
 name: Windows
 
@@ -30,6 +31,12 @@ jobs:
         run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@v2
+
+      # Persian as DirectWrite shapes it: where gpui places the glyphs, and where the
+      # patched line layout (vendor/README.md) puts the caret and a press. Only a Windows
+      # machine can run these, and CI is macOS only.
+      - name: Test right-to-left text
+        run: cargo test -p reroute-app direct_write_tests
 
       - name: Build the app
         run: cargo xtask bundle
