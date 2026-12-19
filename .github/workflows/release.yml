@@ -7,9 +7,9 @@
 # The tag has to be `v` and the version in the root Cargo.toml ([workspace.package]), on a commit
 # that is on main. Anything else stops the run before a build starts.
 #
-# The Windows app is a zip holding Reroute.exe: no installer, and not signed. The Windows
-# workflow builds the same zip by hand, without a release (Actions → Windows → Run
-# workflow).
+# The Windows app is a zip holding Reroute.exe: no installer, and not signed. The macOS and
+# Windows workflows build the same files by hand for any branch, without a release
+# (Actions → macOS or Windows → Run workflow).
 
 name: Release
 
