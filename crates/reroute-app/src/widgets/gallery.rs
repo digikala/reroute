@@ -67,7 +67,7 @@ pub fn open(cx: &mut App) {
         }),
         ..Default::default()
     };
-    cx.open_window(options, |window, cx| {
+    let window = cx.open_window(options, |window, cx| {
         if let Some(choice) = crate::theme::choice::parse_theme_choice(
             std::env::var("REROUTE_GALLERY_THEME").ok().as_deref(),
         ) {
@@ -107,9 +107,12 @@ pub fn open(cx: &mut App) {
             })
             .detach();
         cx.new(|cx| gpui_component::Root::new(gallery, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        window.await.expect("could not open the gallery window");
+        cx.update(|cx| cx.activate(true));
     })
-    .expect("could not open the gallery window");
-    cx.activate(true);
+    .detach();
 }
 
 pub struct Gallery {

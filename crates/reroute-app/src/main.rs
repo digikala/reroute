@@ -136,12 +136,16 @@ fn main() {
                 cx,
             );
 
-            cx.open_window(window_options(cx), |window, cx| {
+            // gpui 0.3 opens a window asynchronously: the task ends when it is open.
+            let window = cx.open_window(window_options(cx), |window, cx| {
                 let frame = cx.new(|cx| Frame::new(app, flows, ui, devices, menu_bar, window, cx));
                 cx.new(|cx| gpui_component::Root::new(frame, window, cx))
+            });
+            cx.spawn(async move |cx| {
+                window.await.expect("could not open the window");
+                cx.update(|cx| cx.activate(true));
             })
-            .expect("could not open the window");
-            cx.activate(true);
+            .detach();
         });
 }
 

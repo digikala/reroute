@@ -161,7 +161,7 @@ fn paint(grammar: &Grammar, text: &str) -> Vec<u8> {
     let mut found: Vec<(Range<usize>, usize, u8)> = Vec::new();
     let mut matches = cursor.matches(&grammar.query, tree.root_node(), text.as_bytes());
     while let Some(m) = matches.next() {
-        for capture in m.captures {
+        for capture in m.captures() {
             let range = capture.node.byte_range();
             if range.is_empty() {
                 continue;

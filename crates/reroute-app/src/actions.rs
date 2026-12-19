@@ -175,7 +175,7 @@ mod tests {
     }
 
     fn option_s() -> Keystroke {
-        // What macOS reports for ⌥S on a US layout (gpui-pre-macos `parse_keystroke`):
+        // What macOS reports for ⌥S on a US layout (gpui_platform_macos `parse_keystroke`):
         // the key is the letter without modifiers, the character typed is "ß". On a
         // non-Latin layout the key is the Command layout's letter, so also "s".
         Keystroke {
