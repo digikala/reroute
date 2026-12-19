@@ -1980,7 +1980,10 @@ impl LineLayout {
 
         for (i, line) in self.wrapped_lines.iter().enumerate() {
             let x = x - self.row_x(i, last_layout.content_width);
-            if x <= line.width {
+            // Patched for Reroute (see vendor/README.md): the last line answers for a
+            // press beyond its right end too. The published code gave the end of the
+            // text there, which for a line that reads right to left is its left end.
+            if x <= line.width || i + 1 == self.wrapped_lines.len() {
                 return acc_len + line.closest_index_for_x(x);
             }
             acc_len += line.len;

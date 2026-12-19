@@ -28,6 +28,7 @@ gpui-component's editing engine, as published, with Left and Right (and with Shi
 - `src/input/base/movement.rs`: `left` and `right` try `move_beside` first; `offset_beside` asks the row for the boundary beside the caret, and at the edge of the row goes on to the row the text continues on
 - `src/input/base/state.rs`: `select_left` and `select_right` use `offset_beside`
 - `src/input/editor/display_map/text_wrapper.rs` and `inline_line.rs`: `index_beside`, which finds the visual row and hands on to gpui's
+- `src/input/editor/display_map/text_wrapper.rs`: `closest_index_for_x`, which a single-line field uses for a press, asks the line for a press beyond its right end too. The published one gave the end of the text there, so a press in the empty field right of a Persian word put the caret at the word's left end, not at its start
 
 Rows that are all left to right take the published path. Not changed: ⌥ with the arrows still moves by word in the order of the text, and a selection that spans a left-to-right and a right-to-left run is drawn as one box between its two ends.
 

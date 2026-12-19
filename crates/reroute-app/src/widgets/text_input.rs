@@ -184,6 +184,10 @@ mod tests {
         assert_eq!(caret(&input, cx).0, 0);
         cx.simulate_click(point(end_x + px(1.), y), Modifiers::none());
         assert_eq!(caret(&input, cx).0, 8);
+        // A press in the empty field beyond the right end is at the start of the text
+        // too: as published, it was at its end.
+        cx.simulate_click(point(start_x + px(20.), y), Modifiers::none());
+        assert_eq!(caret(&input, cx).0, 0);
         cx.simulate_mouse_down(point(start_x, y), MouseButton::Left, Modifiers::none());
         cx.simulate_mouse_move(point(end_x, y), MouseButton::Left, Modifiers::none());
         cx.simulate_mouse_up(point(end_x, y), MouseButton::Left, Modifiers::none());
