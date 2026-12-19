@@ -13,6 +13,7 @@ A shaped line holds its glyphs from left to right, each with the index of its ch
 - inside a right-to-left ligature ("لا") a caret has its share of the glyph
 - a right-to-left letter alone in a line, or between two spaces, has no neighbor whose index shows the direction: `ShapedLine`, which has the text, has its own `x_for_index`, `closest_index_for_x` and `index_beside` that tell it by the letter (`is_rtl_letter`)
 - adds `index_beside`: the character boundary one step to the left or right of another on screen, for the arrow keys; `None` for a line that is all left to right
+- a glyph placed right of the one after it in the line, as DirectWrite places the zero-width non-joiner of "می‌خواهم" inside the ی before it, counts as a character of no width where that next glyph starts: the carets before and after it are both drawn between its two neighbors, and Left and Right step from one to the other without the caret moving, in the order of the text
 
 The published 0.3.0 has none of this: it records whether a run's indices go up or down (`ShapedGlyphs`), but uses that only to split a run, and `x_for_index` and `closest_index_for_x` are as they were in gpui-pre 0.3.15, where these changes were first made. They applied to 0.3.0 unchanged.
 
@@ -36,7 +37,7 @@ gpui's Windows platform, as published on crates.io, with one change in `src/dire
 
 DirectWrite gives the glyphs of a right-to-left run in reading order, and gpui places each one leftwards from the run's right edge, moved by its advance offset. Reversed, they run left to right with their indices going down, which is what gpui's line layout above expects. Sorted by x, a glyph with no advance and an advance offset can land on the wrong side of its neighbor. In Segoe UI the zero-width non-joiner of "می‌خواهم" has an advance offset of −4.38 px, which puts it inside the ی before it, so the indices along the line went 7, 2, 4, 0. The line layout then drew the caret before ی and the caret before the non-joiner on the same spot inside ی, and Left skipped the second. Reversed, they go 7, 4, 2, 0, and the caret before ی is between it and م.
 
-Glyph x positions are as published; only their order changes. Where a glyph is moved by its advance offset, its x is out of step with its neighbors, as it was with the gpui-pre-windows patch this replaces: the caret after this non-joiner is still drawn 4.4 px inside the ی, so Left from ی goes to it before the caret before the non-joiner (each step still moves left).
+Glyph x positions are as published; only their order changes. Where a glyph is moved by its advance offset, its x is out of step with its neighbors: this non-joiner's is 4.4 px inside the ی. gpui's line layout above takes such a glyph to have no width, on the edge of that neighbor.
 
 Run its own tests, upstream's right-to-left tests among them, with `cargo test -p gpui_platform_windows --lib` (Windows only; they also write to the clipboard and to Windows' credential store, and delete the credential again).
 

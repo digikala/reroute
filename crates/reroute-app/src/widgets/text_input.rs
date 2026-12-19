@@ -461,7 +461,8 @@ mod direct_write_tests {
 
         // A Persian word in left-to-right text, two Persian words, and one with a
         // ligature (لا) and a zero-width non-joiner: Right, or Left where the line starts
-        // on the right, visits every caret position once, each further on than the last.
+        // on the right, visits every caret position once, each further on than the last
+        // (the two beside the non-joiner are on one spot).
         // The word in left-to-right text has one position fewer: the caret after its
         // last letter is drawn where the one before its first letter is, as on macOS.
         for (text, left, shared) in [
@@ -475,8 +476,16 @@ mod direct_write_tests {
             ),
         ] {
             let places = walk(text, left);
+            // The non-joiner has no width: the carets before and after it are on one
+            // spot, and the key steps from one to the other.
+            let over_a_non_joiner = |pair: &[(usize, f32)]| {
+                let (from, to) = (pair[0].0.min(pair[1].0), pair[0].0.max(pair[1].0));
+                &text[from..to] == "\u{200c}"
+            };
             assert!(
-                places.windows(2).all(|pair| if left {
+                places.windows(2).all(|pair| if over_a_non_joiner(pair) {
+                    pair[0].1 == pair[1].1
+                } else if left {
                     pair[1].1 < pair[0].1
                 } else {
                     pair[0].1 < pair[1].1
@@ -490,6 +499,42 @@ mod direct_write_tests {
             );
             assert_eq!(places.last().unwrap().0, text.len(), "{family}, {text:?}");
         }
+
+        // می‌خواهم: Left goes through the word in the order of its text, and Right comes
+        // back the same way. The carets beside the non-joiner (4 and 7) are between ی
+        // and خ, not inside either.
+        let word = "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}";
+        let boundaries: Vec<usize> = word
+            .char_indices()
+            .map(|(index, _)| index)
+            .chain([word.len()])
+            .collect();
+        let places = walk(word, true);
+        let indices: Vec<usize> = places.iter().map(|place| place.0).collect();
+        assert_eq!(indices, boundaries, "{family}: {places:?}");
+        let line = shape(word);
+        let mut back = vec![word.len()];
+        while let Some(next) = line
+            .index_beside(*back.last().unwrap(), false, |index| {
+                word.is_char_boundary(index)
+            })
+            .filter(|next| next != back.last().unwrap())
+        {
+            back.push(next);
+        }
+        back.reverse();
+        assert_eq!(back, boundaries, "{family}");
+        let x_of = |index: usize| {
+            let glyph = line.runs.iter().flat_map(|run| run.glyphs.iter());
+            let mut glyph = glyph.filter(|glyph| glyph.index == index);
+            glyph.next().unwrap().position.x
+        };
+        assert_eq!(line.x_for_index(4), x_of(2), "{family}");
+        assert_eq!(line.x_for_index(7), x_of(2), "{family}");
+        // A press on either side of that spot lands beside the non-joiner.
+        let spot = line.x_for_index(4);
+        assert_eq!(line.closest_index_for_x(spot + px(0.5)), 4, "{family}");
+        assert_eq!(line.closest_index_for_x(spot - px(0.5)), 7, "{family}");
     }
 }
 
@@ -613,6 +658,49 @@ mod line_layout_tests {
         let mut plain = make_layout(vec![glyph_at(0., 0), glyph_at(10., 1)]);
         plain.len = 2;
         assert_eq!(plain.index_beside(1, true, |_| true), None);
+    }
+
+    /// Three right-to-left letters at 0, 2 and 7 with a zero-width non-joiner at 4, as
+    /// DirectWrite places it in Segoe UI: with no advance, moved 4px into the letter
+    /// before it in the text, the one on its right.
+    #[test]
+    fn a_character_of_no_width_has_both_its_carets_between_its_neighbors() {
+        let mut layout = make_layout(vec![
+            glyph_at(0., 7),
+            glyph_at(14., 4),
+            glyph_at(10., 2),
+            glyph_at(20., 0),
+        ]);
+        layout.width = px(30.);
+        layout.len = 9;
+        let xs: Vec<f32> = [0, 2, 4, 7, 9]
+            .iter()
+            .map(|&index| layout.x_for_index(index).into())
+            .collect();
+        assert_eq!(xs, [30., 20., 10., 10., 0.]);
+
+        // The keys still stop on each side of it, in the order of the text.
+        let boundary = |index: usize| [0, 2, 4, 7, 9].contains(&index);
+        let walk = |from: usize, left: bool| {
+            let mut indices = vec![from];
+            loop {
+                let at = *indices.last().unwrap();
+                let next = layout.index_beside(at, left, boundary).unwrap();
+                if next == at {
+                    return indices;
+                }
+                indices.push(next);
+            }
+        };
+        assert_eq!(walk(0, true), [0, 2, 4, 7, 9]);
+        assert_eq!(walk(9, false), [9, 7, 4, 2, 0]);
+
+        // A press lands on the nearer side of the letter under it.
+        let indices: Vec<usize> = [2., 8., 12., 18., 22.]
+            .iter()
+            .map(|&x| layout.closest_index_for_x(px(x)))
+            .collect();
+        assert_eq!(indices, [9, 7, 4, 2, 2]);
     }
 
     #[test]

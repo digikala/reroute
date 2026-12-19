@@ -463,35 +463,48 @@ impl LineLayout {
         let mut order: Vec<usize> = (0..clusters.len()).collect();
         order.sort_by_key(|&at| clusters[at].index);
         let index_at = |rank: usize| order.get(rank).map(|&at| clusters[at].index);
-        // Every boundary with the x of a caret on it, as `x_for_index` places it.
-        let mut carets: Vec<(usize, Pixels)> = Vec::with_capacity(order.len() + 1);
+        // Every boundary with the x of a caret on it, as `x_for_index` places it, and
+        // whether its character is in a right-to-left run.
+        let mut carets: Vec<(usize, Pixels, bool)> = Vec::with_capacity(order.len() + 1);
         for (rank, &at) in order.iter().enumerate() {
             let cluster = clusters[at];
             let previous = rank.checked_sub(1).and_then(index_at);
             let rtl = cluster.is_rtl(previous, index_at(rank + 1), text);
-            carets.push((cluster.index, if rtl { cluster.end_x } else { cluster.x }));
+            carets.push((
+                cluster.index,
+                if rtl { cluster.end_x } else { cluster.x },
+                rtl,
+            ));
             if rtl {
                 // The boundaries inside a ligature.
                 let end = index_at(rank + 1).unwrap_or(self.len);
                 for inside in cluster.index + 1..end {
                     if is_boundary(inside) {
-                        carets.push((inside, cluster.x_inside(inside, end)));
+                        carets.push((inside, cluster.x_inside(inside, end), rtl));
                     }
                 }
             }
             if rank + 1 == order.len() && self.len > cluster.index {
-                carets.push((self.len, if rtl { cluster.x } else { cluster.end_x }));
+                carets.push((self.len, if rtl { cluster.x } else { cluster.end_x }, rtl));
             }
         }
 
-        let from = carets
+        let (from, from_rtl) = carets
             .iter()
-            .find(|(caret, _)| *caret >= index)
-            .map_or(self.width, |(_, x)| *x);
+            .find(|(caret, _, _)| *caret >= index)
+            .map_or((self.width, false), |&(_, x, rtl)| (x, rtl));
         let mut best: Option<(usize, Pixels)> = None;
-        for &(caret, x) in &carets {
-            if caret == index || !is_boundary(caret) || (left && x >= from) || (!left && x <= from)
-            {
+        for &(caret, x, rtl) in &carets {
+            // A character of no width, such as a zero-width non-joiner, has the carets
+            // before and after it on one spot. In a run of one direction they are still
+            // a step apart: the later one is the further on, to the left in right-to-left
+            // text. Where two runs meet, the two carets on one spot stay one stop.
+            let beyond = if x == from {
+                rtl == from_rtl && (caret > index) == (left == rtl)
+            } else {
+                (x < from) == left
+            };
+            if caret == index || !is_boundary(caret) || !beyond {
                 continue;
             }
             let nearer = best.is_none_or(|(best, best_x)| {
@@ -506,23 +519,35 @@ impl LineLayout {
     }
 
     /// The glyphs of the line from left to right, those of one character as one cluster.
-    fn clusters(&self) -> impl Iterator<Item = Cluster> + '_ {
+    ///
+    /// A cluster starts no further right than the one after it: a glyph with no advance
+    /// that the font moves into its neighbor, as Segoe UI does with a zero-width
+    /// non-joiner, is a cluster of no width on the edge of that neighbor, so the carets
+    /// before and after it are both drawn there, between the letters.
+    fn clusters(&self) -> impl Iterator<Item = Cluster> {
         let mut glyphs = self.runs.iter().flat_map(|run| run.glyphs.iter()).peekable();
         let mut before = None;
-        std::iter::from_fn(move || {
+        let mut clusters: Vec<Cluster> = std::iter::from_fn(|| {
             let first = glyphs.next()?;
             while glyphs.next_if(|glyph| glyph.index == first.index).is_some() {}
-            let next = glyphs.peek();
             let cluster = Cluster {
                 index: first.index,
                 x: first.position.x,
-                end_x: next.map_or(self.width, |glyph| glyph.position.x),
+                end_x: self.width,
                 before,
-                after: next.map(|glyph| glyph.index),
+                after: glyphs.peek().map(|glyph| glyph.index),
             };
             before = Some(first.index);
             Some(cluster)
         })
+        .collect();
+        let mut end_x = self.width;
+        for cluster in clusters.iter_mut().rev() {
+            cluster.end_x = end_x;
+            cluster.x = cluster.x.min(end_x);
+            end_x = cluster.x;
+        }
+        clusters.into_iter()
     }
 
     /// The indices of the characters before and after the one at `index` in the text.
