@@ -357,7 +357,7 @@ crates/reroute-tui/     The `reroute` command (the `reroute-tui` binary): the ap
 xtask/                  Build tasks: `cargo xtask bundle`
 Cargo.toml              The workspace: the version, the shared dependencies and the lint rule
 rust-toolchain.toml     The pinned Rust toolchain
-.github/workflows/      CI, Release and Windows workflows
+.github/workflows/      CI, Release, macOS and Windows workflows
 ```
 
 </details>

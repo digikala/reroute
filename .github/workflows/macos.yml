@@ -1,0 +1,54 @@
+# Builds the Apple silicon app and keeps its disk image and zip as artifacts of the run, to
+# try a branch without a release. The Release workflow builds the same files for a version
+# tag and attaches them to the release. It runs only when asked (Actions → macOS → Run
+# workflow).
+#
+# The app is signed ad hoc: the signing certificate and the notarizing secrets are used by
+# the Release workflow only. macOS asks before opening it the first time.
+
+name: macOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: macOS Apple silicon app
+    # macos-latest is Apple silicon, so the app is built for arm64.
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      # rust-toolchain.toml names the toolchain and its components; with no arguments
+      # rustup installs the one it names (rustup is on the runner).
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Full Xcode is on the runner, so the Metal shaders are compiled ahead of time, as
+      # the Release workflow does; with no `xcrun metal` the flag would fail the build.
+      - name: Build the app
+        run: |
+          if xcrun --find metal > /dev/null 2>&1; then
+            cargo xtask bundle --no-runtime-shaders
+          else
+            cargo xtask bundle
+          fi
+
+      # The disk image is the download; the zip is what the update check fetches.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Reroute-macos-arm64
+          path: |
+            release/*-arm64.dmg
+            release/*-arm64.zip
+          if-no-files-found: error
