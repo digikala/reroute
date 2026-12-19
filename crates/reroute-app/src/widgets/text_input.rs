@@ -247,8 +247,9 @@ mod tests {
 }
 
 /// On Windows only: Persian as DirectWrite shapes it. gpui's Windows platform places a
-/// right-to-left run and its glyphs right to left, and the patched line layout
-/// (vendor/README.md) puts the caret and a press where the text is shown. Each is checked
+/// right-to-left run and its glyphs right to left, the patched one hands the glyphs on with
+/// their indices going down (vendor/README.md), and the patched line layout puts the caret
+/// and a press where the text is shown. Each is checked
 /// in Segoe UI, which has the Persian letters, and in Consolas, which has not: each word
 /// is then a run of its own in a fallback font, with the spaces between them in Consolas.
 #[cfg(all(test, target_os = "windows"))]

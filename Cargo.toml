@@ -61,6 +61,13 @@ all = { level = "warn", priority = -1 }
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }
 gpui-base = { path = "vendor/gpui-base" }
+# gpui's Windows platform, with the glyphs of a right-to-left run handed on in reverse
+# reading order: gpui_platform_windows 0.3.0 sorts them by x, which puts a zero-width
+# non-joiner on the wrong side of the letter before it, so Left skipped a caret position
+# in a word such as "می‌خواهم". vendor/gpui_platform_windows is the crate as published,
+# with `DrawGlyphRun` in src/direct_write.rs changed (see vendor/README.md). Drop this
+# when the release has the fix.
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
 
 [profile.release]
 opt-level = 3
