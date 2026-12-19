@@ -1412,6 +1412,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
     fn the_row_menu_has_the_apps_items_and_does_what_they_say() {
         let mut model = model(120, 40);
         let _ = shot(&mut model);

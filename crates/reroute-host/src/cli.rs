@@ -110,6 +110,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(not(unix), ignore = "the command is built for macOS and Linux")]
     fn install_cli_links_the_binary_and_replaces_only_a_link() {
         let dir = std::env::temp_dir().join(format!("reroute-host-cli-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

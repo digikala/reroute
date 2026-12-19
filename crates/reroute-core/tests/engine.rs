@@ -1589,8 +1589,22 @@ async fn exposed_listeners_follow_rule_changes_and_report_busy_ports() {
     assert!(status.running);
 }
 
+/// Whether this network's DNS says so when a name does not exist. Some resolvers (a
+/// captive portal, a filtering or VPN DNS) answer every name with an address, the
+/// reserved ".invalid" ones too, and then no host is ever "not found".
+async fn dns_reports_missing_hosts() -> bool {
+    match tokio::net::lookup_host("reroute-dns-probe.invalid:80").await {
+        Ok(mut addresses) => addresses.next().is_none(),
+        Err(_) => true,
+    }
+}
+
 #[tokio::test]
 async fn misspelt_remote_host_is_flagged_before_and_explained_after() {
+    if !dns_reports_missing_hosts().await {
+        eprintln!("skipped: this network's DNS answers for names that do not exist");
+        return;
+    }
     let local = free_port().await;
     // ".invalid" is reserved and never resolves.
     let rule = ExposedPort {

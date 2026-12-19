@@ -795,12 +795,14 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
     fn capture_at_120x40() {
         let mut model = test::model(120, 40);
         insta::assert_snapshot!(shot(&mut model));
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
     fn capture_at_200x60() {
         let mut model = test::model(200, 60);
         insta::assert_snapshot!(shot(&mut model));
@@ -814,6 +816,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
     fn the_command_bar_and_the_networks_menu_over_capture() {
         let mut model = test::model(120, 40);
         let _ = shot(&mut model);

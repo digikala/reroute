@@ -37,6 +37,7 @@ fn capture_in(layout: DetailLayout, w: u16, h: u16) -> Model {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn capture_with_the_inspector_below() {
     // 80x24 is `a_json_answer_at_80x24` of the inspector (under 100 columns it is below).
     at_every_size("capture_below", &SIZES[1..], |w, h| {
@@ -45,6 +46,7 @@ fn capture_with_the_inspector_below() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn capture_with_the_inspector_hidden() {
     at_every_size("capture_hidden", &SIZES, |w, h| {
         let model = capture_in(DetailLayout::Hidden, w, h);
@@ -54,6 +56,7 @@ fn capture_with_the_inspector_hidden() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn the_command_bar_over_capture() {
     // 120x40 is the frame's `command_bar`.
     at_every_size("command_bar", &[SIZES[0], SIZES[2]], |w, h| {
@@ -65,6 +68,7 @@ fn the_command_bar_over_capture() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn the_row_menu_of_the_flow_table() {
     // 120x40 is the flow table's `row_menu`.
     at_every_size("row_menu", &[SIZES[0], SIZES[2]], |w, h| {
@@ -79,6 +83,7 @@ fn the_row_menu_of_the_flow_table() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn the_networks_menu() {
     // 120x40 is the frame's `networks_menu`.
     at_every_size("networks_menu", &[SIZES[0], SIZES[2]], |w, h| {

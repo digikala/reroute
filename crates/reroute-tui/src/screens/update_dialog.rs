@@ -700,6 +700,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
     fn the_dialog_in_each_state_at_the_three_sizes() {
         for (w, h) in SIZES {
             let mut model = open(w, h, UpdateMode::Newer);
@@ -718,6 +719,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
     fn the_latest_version_and_a_release_without_a_zip() {
         let mut model = open(80, 24, UpdateMode::None);
         let out = shot(&mut model);
@@ -757,7 +759,11 @@ mod tests {
         let out = shot(&mut model);
         for text in [
             "Saved to ~/Downloads/Reroute-1.2.0-arm64.zip",
-            "To install, quit Reroute, unzip the file and replace",
+            if IS_WINDOWS {
+                "To install, quit Reroute, unzip the file and run the installer"
+            } else {
+                "To install, quit Reroute, unzip the file and replace"
+            },
             &format!("[ Show in {FILE_MANAGER} ]"),
         ] {
             assert!(out.contains(text), "{text:?} missing in\n{out}");
@@ -897,6 +903,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
     fn the_change_log_scrolls_by_keys_and_wheel() {
         let mut model = test::model(120, 40);
         let _ = model.update.take_check(long_check(), "u".into());

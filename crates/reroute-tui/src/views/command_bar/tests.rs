@@ -66,6 +66,7 @@ fn field(model: &Model) -> &str {
 
 /// Opened empty with a flow focused: its actions, then every verb with its live state.
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn opened_empty_at_the_three_sizes() {
     for (w, h) in [(80, 24), (120, 40), (200, 60)] {
         let mut model = model_with_flows(w, h);

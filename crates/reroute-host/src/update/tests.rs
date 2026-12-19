@@ -474,8 +474,14 @@ fn rust_architecture_names_map_to_release_names() {
     assert_eq!(release_arch("aarch64"), "arm64");
     assert_eq!(release_arch("x86_64"), "x64");
     assert_eq!(release_arch("arm64"), "arm64");
+    // A Windows download carries the system in front.
+    let known = if cfg!(windows) {
+        ["windows-arm64", "windows-x64"]
+    } else {
+        ["arm64", "x64"]
+    };
     assert!(
-        ["arm64", "x64"].contains(&machine_arch()),
+        known.contains(&machine_arch()),
         "unexpected architecture {}",
         machine_arch()
     );
@@ -547,6 +553,16 @@ async fn a_server_error_or_a_garbage_answer_is_an_error() {
     assert!(error.contains("not a version number: latest"), "{error}");
 }
 
+/// Whether this network's DNS says so when a name does not exist. Some resolvers (a
+/// captive portal, a filtering or VPN DNS) answer every name with an address, the
+/// reserved ".invalid" ones too, and then no host is ever "not found".
+async fn dns_reports_missing_hosts() -> bool {
+    match tokio::net::lookup_host("reroute-dns-probe.invalid:80").await {
+        Ok(mut addresses) => addresses.next().is_none(),
+        Err(_) => true,
+    }
+}
+
 #[tokio::test]
 async fn an_unreachable_server_is_an_error_that_names_the_host() {
     // A port nothing listens on: bind one, then let it go.
@@ -564,6 +580,10 @@ async fn an_unreachable_server_is_an_error_that_names_the_host() {
     );
     println!("unreachable: {error}");
 
+    if !dns_reports_missing_hosts().await {
+        eprintln!("skipped: this network's DNS answers for names that do not exist");
+        return;
+    }
     let error = check("http://reroute-update.invalid/api/latest", "1.1.0", "arm64")
         .await
         .unwrap_err();

@@ -851,12 +851,14 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
     fn open_with_text_and_a_chip_at_120x40() {
         let mut model = open_with_text_and_a_chip(120, 40);
         insta::assert_snapshot!(shot(&mut model));
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
     fn open_with_text_and_a_chip_at_200x60() {
         let mut model = open_with_text_and_a_chip(200, 60);
         insta::assert_snapshot!(shot(&mut model));

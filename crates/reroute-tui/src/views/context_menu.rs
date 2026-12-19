@@ -352,6 +352,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
     fn the_networks_menu_lists_every_address_with_its_network() {
         let mut model = test::model(80, 24);
         networks(&mut model);

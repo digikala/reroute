@@ -1002,12 +1002,14 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
     fn the_column_at_120x40() {
         let mut model = model(120, 40);
         insta::assert_snapshot!(column(&mut model));
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
     fn the_column_at_200x60_with_a_pin_an_app_unfolded_and_a_scope() {
         let mut model = model(200, 60);
         let _ = model

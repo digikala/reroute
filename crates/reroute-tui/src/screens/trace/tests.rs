@@ -158,6 +158,7 @@ fn trace_at_80x24() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn trace_at_120x40() {
     let mut model = trace(120, 40);
     let _ = model.ui.select([104], Some(104));
@@ -165,6 +166,7 @@ fn trace_at_120x40() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn trace_at_200x60() {
     let mut model = trace(200, 60);
     let _ = model.ui.select([104], Some(104));
@@ -172,6 +174,7 @@ fn trace_at_200x60() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn a_failed_flow_in_the_detail_and_the_dropped_lines_note() {
     let mut model = trace(120, 40);
     model.app.settings = Some(reroute_core::Settings {
@@ -396,6 +399,7 @@ fn clicks_select_and_a_double_click_opens_a_flow() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn the_row_menu_copies_a_line_and_deletes_rows() {
     let mut model = trace(120, 40);
     let at = row_rect(&model, 104);

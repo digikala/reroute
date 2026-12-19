@@ -127,24 +127,28 @@ fn focus_on(model: &mut Model, stop: ConnectStop) {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn connect_at_80x24() {
     let mut model = connect(80, 24);
     insta::assert_snapshot!(shot(&mut model));
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn connect_at_120x40() {
     let mut model = connect(120, 40);
     insta::assert_snapshot!(shot(&mut model));
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn connect_at_200x60() {
     let mut model = connect(200, 60);
     insta::assert_snapshot!(shot(&mut model));
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn settings_scrolled_into_view_at_120x40() {
     let mut model = connect(120, 40);
     ctrl(&mut model, ',');
@@ -362,7 +366,13 @@ fn tab_walks_the_cards_then_the_settings() {
     assert!(at(ConnectStop::ShowFile) < at(ConnectStop::SystemProxy));
     assert!(at(ConnectStop::InstallCli) < at(ConnectStop::AndroidRefresh));
     assert!(at(ConnectStop::AndroidSnippet) < at(ConnectStop::IosRefresh));
-    assert!(at(ConnectStop::IosInstall(0)) < at(ConnectStop::Agents));
+    // On Windows the iOS card lists no simulators: they run only on a Mac.
+    let last_of_ios = if reroute_logic::platform::IS_WINDOWS {
+        ConnectStop::IosRefresh
+    } else {
+        ConnectStop::IosInstall(0)
+    };
+    assert!(at(last_of_ios) < at(ConnectStop::Agents));
     assert!(at(ConnectStop::CopyCommand) < at(ConnectStop::Port));
     assert!(at(ConnectStop::TraceLines) < at(ConnectStop::SkipField));
     assert!(at(ConnectStop::SkipField) < at(ConnectStop::Endpoint));

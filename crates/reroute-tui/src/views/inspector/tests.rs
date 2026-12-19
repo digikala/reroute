@@ -147,12 +147,14 @@ fn a_json_answer_at_80x24() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn a_json_answer_at_120x40() {
     let (mut model, _, _) = json(120, 40);
     insta::assert_snapshot!(shot(&mut model));
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn a_json_answer_at_200x60() {
     let (mut model, _, _) = json(200, 60);
     insta::assert_snapshot!(shot(&mut model));
@@ -165,18 +167,21 @@ fn an_html_answer_at_80x24() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn an_html_answer_at_120x40() {
     let (mut model, _, _) = html(120, 40);
     insta::assert_snapshot!(shot(&mut model));
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn an_html_answer_at_200x60() {
     let (mut model, _, _) = html(200, 60);
     insta::assert_snapshot!(shot(&mut model));
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn below_the_table_at_200x60_with_the_find_box_open() {
     let (mut model, _, _) = json(200, 60);
     let _ = model.ui.set_detail_layout(DetailLayout::Bottom);

@@ -440,6 +440,14 @@ mod tests {
         std::fs::write(root.join("flags/on.json"), "true").unwrap();
         std::fs::write(root.join("zeta.http"), "HTTP/1.1 200 OK\n\n").unwrap();
         std::fs::write(root.join(".hidden"), "").unwrap();
+        // A leading dot hides a file on macOS; on Windows it takes the hidden attribute.
+        if cfg!(windows) {
+            let status = std::process::Command::new("attrib")
+                .arg("+h")
+                .arg(root.join(".hidden"))
+                .status();
+            assert!(status.is_ok_and(|status| status.success()));
+        }
         root
     }
 
@@ -470,7 +478,7 @@ mod tests {
         );
         assert_eq!(
             picker.chosen.as_deref(),
-            Some(root.join("flags/on.json").to_str().unwrap())
+            Some(root.join("flags").join("on.json").to_str().unwrap())
         );
         // Backspace goes up, back on the folder left.
         picker.handle(&press(KeyCode::Backspace));

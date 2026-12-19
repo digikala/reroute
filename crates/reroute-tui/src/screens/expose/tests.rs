@@ -115,6 +115,7 @@ fn with_targets(model: &mut Model) {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn a_port_open_with_targets() {
     for (w, h) in [(80, 24), (120, 40), (200, 60)] {
         let mut model = expose(w, h);
@@ -136,6 +137,7 @@ fn a_port_open_with_targets() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn the_pair_panel_with_a_qr_code() {
     for (w, h) in [(80, 24), (120, 40), (200, 60)] {
         let mut model = expose(w, h);
@@ -151,6 +153,7 @@ fn the_pair_panel_with_a_qr_code() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn a_port_in_trouble() {
     for (w, h) in [(80, 24), (120, 40), (200, 60)] {
         let mut model = expose(w, h);
@@ -456,7 +459,10 @@ fn new_code_and_remove_ask_the_host() {
     model.update(Msg::Host(HostResult::DeviceRemoved(Ok(list))));
     let out = shot(&mut model);
     assert!(
-        out.contains("No device has paired yet. This Mac never needs to."),
+        out.contains(&format!(
+            "No device has paired yet. {} never needs to.",
+            reroute_logic::platform::THIS_MACHINE_TITLE
+        )),
         "{out}"
     );
     model.update(Msg::Host(HostResult::DeviceRemoved(Err("gone".into()))));

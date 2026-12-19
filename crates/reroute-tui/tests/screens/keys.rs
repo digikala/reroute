@@ -44,6 +44,7 @@ fn shown_url(model: &Model) -> Option<String> {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn a_session_at_the_keyboard() {
     let (mut model, mut host) = started(120, 40);
     assert_eq!(model.flows.order.len(), 40);

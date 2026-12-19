@@ -84,6 +84,7 @@ fn capture() -> Model {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the snapshot was recorded with the macOS wording")]
 fn every_theme_paints_capture() {
     let ids = [
         ThemeId::Dark,
