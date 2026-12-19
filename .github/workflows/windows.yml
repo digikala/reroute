@@ -32,9 +32,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # Persian as DirectWrite shapes it: where gpui places the glyphs, and where the
-      # patched line layout (vendor/README.md) puts the caret and a press. Only a Windows
-      # machine can run these, and CI is macOS only.
+      # Persian as DirectWrite shapes it: where the patched Windows platform places the
+      # glyphs, and where the patched line layout (vendor/README.md) puts the caret and a
+      # press. Only a Windows machine can run these, and CI is macOS only.
       - name: Test right-to-left text
         run: cargo test -p reroute-app direct_write_tests
 
