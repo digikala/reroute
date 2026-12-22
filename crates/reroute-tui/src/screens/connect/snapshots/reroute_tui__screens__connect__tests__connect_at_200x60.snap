@@ -1,6 +1,5 @@
 ---
 source: crates/reroute-tui/src/screens/connect/tests.rs
-assertion_line: 144
 expression: shot(&mut model)
 ---
 " reroute                            >  connect  mac · android · ios · agents                                          Ctrl+K                             [capture esc] ● 192.168.1.20:9090 +1 mock data "
@@ -13,9 +12,9 @@ expression: shot(&mut model)
 " │   Reroute CA · valid until 2036-11-30        │  │ [ Set proxy ] [ Push certificate ]           │  │ 18.1                                         │  │ Port  9191                                   │ "
 " │   SHA-256 3F:9A:11:C2:7B:04:DE:55:90:1A:6C:E │  │                                              │  │ Simulators use this Mac's network: switch on │  │                                              │ "
 " │   E:42:B8:0D:73                              │  │ By hand: Wi-Fi proxy 192.168.1.20:9090 on a  │  │ the system proxy under This Mac.             │  │ http://127.0.0.1:9191/mcp          [ Copy ]  │ "
-" │                                              │  │ device, or 10.0.2.2 port 9090 on an          │  │                                              │  │ claude mcp add --transport http    [ Copy ]  │ "
-" │ ▸●  macOS sends HTTP and HTTPS through       │  │ emulator.                                    │  │ A real iPhone or iPad:                       │  │ reroute http://127.0.0.1:9191/mcp            │ "
-" │     Reroute                                  │  │                                              │  │ 1. Join the same Wi-Fi network as this Mac.  │  │                                              │ "
+" │                                              │  │ device, or 10.0.2.2 port 9090 on an          │  │                                              │  │ claude mcp add --scope user        [ Copy ]  │ "
+" │ ▸●  macOS sends HTTP and HTTPS through       │  │ emulator.                                    │  │ A real iPhone or iPad:                       │  │ --transport http reroute                     │ "
+" │     Reroute                                  │  │                                              │  │ 1. Join the same Wi-Fi network as this Mac.  │  │ http://127.0.0.1:9191/mcp                    │ "
 " │     The proxy settings it had come back when │  │                                              │  │ 2. Settings → Wi-Fi → (i) → Configure Proxy  │  │                                              │ "
 " │     you switch this off or quit.             │  │                                              │  │    → Manual: server 192.168.1.20, port 9090. │  │                                              │ "
 " │                                              │  │                                              │  │ 3. Open http://reroute.gate/cert in Safari   │  │                                              │ "

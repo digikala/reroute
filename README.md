@@ -530,7 +530,7 @@ The limits: 10,000 keys, 256 KB a value, 16 MB in all; a `set` past them throws,
 Reroute can serve a [Model Context Protocol](https://modelcontextprotocol.io) endpoint, so an agent such as Claude Code or Cursor can look at the traffic and set up rules while it works on your app. It is off until you switch it on: `delegate on`, or "Let AI agents on this Mac connect" on the AI agents card of the Connect screen (`connect agents`). The address is then `http://127.0.0.1:9191/mcp` (Streamable HTTP; the port can be changed on the card).
 
 ```sh
-claude mcp add --transport http reroute http://127.0.0.1:9191/mcp
+claude mcp add --scope user --transport http reroute http://127.0.0.1:9191/mcp
 ```
 
 Other agents take the same address in their MCP settings. The card has a button that copies the address and one that copies the command above.

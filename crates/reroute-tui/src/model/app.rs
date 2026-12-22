@@ -59,7 +59,7 @@ impl AppModel {
 /// mcp.ts: the command that adds the endpoint to Claude Code; other agents take the
 /// address alone.
 pub fn claude_code_command(url: &str) -> String {
-    format!("claude mcp add --transport http reroute {url}")
+    format!("claude mcp add --scope user --transport http reroute {url}")
 }
 
 #[cfg(test)]
@@ -70,7 +70,7 @@ mod tests {
     fn claude_code_command_names_the_endpoint() {
         assert_eq!(
             claude_code_command("http://127.0.0.1:9191/mcp"),
-            "claude mcp add --transport http reroute http://127.0.0.1:9191/mcp"
+            "claude mcp add --scope user --transport http reroute http://127.0.0.1:9191/mcp"
         );
     }
 }
