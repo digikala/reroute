@@ -648,3 +648,73 @@ fn a_focused_setting_shows_its_tooltip_in_the_status_bar() {
     focus_on(&mut model, ConnectStop::Port);
     assert_eq!(hint(&model), None);
 }
+
+fn go(model: &mut Model, item: SettingsItem) {
+    let _ = model.ui.open_connect(Some(ConnectPart::Item(item)));
+    model.update(Msg::Tick);
+    let _ = shot(model);
+}
+
+#[test]
+fn every_item_of_the_command_bar_comes_into_view_with_its_control_focused() {
+    let mut model = connect(80, 24);
+    let mut focused = Vec::new();
+    for item in reroute_logic::settings_search::settings_items() {
+        go(&mut model, item);
+        let page = page_of(&model, &Theme::dark());
+        let row = match model.focus {
+            Focus::Screen(ScreenPart::ConnectStop(stop)) => {
+                assert!(!focused.contains(&stop), "{item:?} shares {stop:?}");
+                focused.push(stop);
+                page.place(stop).unwrap().0
+            }
+            focus => {
+                // Text, with no control of its own.
+                assert_eq!(focus, heading(ConnectPart::Ios), "{item:?}");
+                assert!(
+                    item == SettingsItem::IosDevice
+                        || (cfg!(windows) && item == SettingsItem::IosCertificate)
+                );
+                page.head_y(ConnectPart::Item(SettingsItem::IosDevice))
+                    .unwrap()
+            }
+        };
+        let c = &model.connect;
+        assert!(
+            (c.scroll..c.scroll + c.viewport).contains(&row),
+            "{item:?} is off screen"
+        );
+    }
+}
+
+#[test]
+fn a_devices_button_takes_the_focus_once_the_device_is_listed() {
+    let mut model = connect(80, 24);
+    answer(&mut model, HostResult::AndroidDevices(Ok(vec![])));
+    go(&mut model, SettingsItem::AndroidProxy);
+    // Without a device, the address to type by hand is what is shown.
+    assert_eq!(model.focus, heading(ConnectPart::Android));
+    assert!(shot(&mut model).contains("By hand: Wi-Fi proxy"));
+    answer(&mut model, HostResult::AndroidDevices(Ok(vec![pixel("")])));
+    assert_eq!(model.focus, stop_focus(ConnectStop::AndroidProxy(0)));
+    // Not once the focus has gone elsewhere.
+    answer(&mut model, HostResult::AndroidDevices(Ok(vec![])));
+    go(&mut model, SettingsItem::AndroidProxy);
+    focus_on(&mut model, ConnectStop::AndroidRefresh);
+    answer(&mut model, HostResult::AndroidDevices(Ok(vec![pixel("")])));
+    assert_eq!(model.focus, stop_focus(ConnectStop::AndroidRefresh));
+}
+
+#[test]
+fn unsaved_settings_do_not_stand_between_two_items() {
+    let mut model = connect(120, 40);
+    go(&mut model, SettingsItem::ProxyPort);
+    key(&mut model, KeyCode::Char('1'));
+    assert!(model.ui.has_leave_guard());
+    go(&mut model, SettingsItem::Theme);
+    assert_eq!(model.focus, stop_focus(ConnectStop::Theme));
+    assert!(model.ui.pending_leave().is_none() && model.ui.has_leave_guard());
+    // Anything that leaves the screen still asks.
+    let _ = model.ui.set_view(View::Capture);
+    assert!(model.ui.pending_leave().is_some());
+}

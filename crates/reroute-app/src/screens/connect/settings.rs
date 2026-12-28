@@ -22,6 +22,7 @@ use crate::widgets::select::select;
 use crate::widgets::text_input::text_input;
 use crate::widgets::tooltip::tooltip;
 use reroute_logic::platform::THIS_MACHINE;
+use reroute_logic::settings_search::SettingsItem;
 
 /// The answer of "Check now".
 #[derive(Clone, Debug, Default)]
@@ -136,21 +137,25 @@ impl ConnectScreen {
         let restarts = self.changes(cx).restarts;
         let cols = columns(window.viewport_size().width - px(48.), 3);
 
-        let option = |id: &'static str,
+        let option = |item: SettingsItem,
+                      id: &'static str,
                       checked: bool,
                       label: &'static str,
                       title: SharedString,
                       set: fn(&mut super::SettingsForm, bool),
                       cx: &mut Context<Self>| {
             // Checkbox at the body size the design gives these rows; its own is 12px.
-            checkbox(id, checked)
-                .label(label)
-                .title(title)
-                .text_size(px(13.))
-                .on_change(cx.listener(move |this, checked: &bool, window, cx| {
-                    let checked = *checked;
-                    this.edit(|form| set(form, checked), window, cx)
-                }))
+            div().relative().child(self.spot(item, t)).child(
+                checkbox(id, checked)
+                    .label(label)
+                    .title(title)
+                    .focus(self.control(item))
+                    .text_size(px(13.))
+                    .on_change(cx.listener(move |this, checked: &bool, window, cx| {
+                        let checked = *checked;
+                        this.edit(|form| set(form, checked), window, cx)
+                    })),
+            )
         };
 
         let engine = group(t, "Engine", 12., None)
@@ -159,16 +164,24 @@ impl ConnectScreen {
                     .flex()
                     .gap(px(10.))
                     .child(
-                        field("settings-port", "Proxy port")
-                            .focus(self.inputs.port.read(cx).focus_handle(cx))
+                        div()
+                            .relative()
                             .w(px(96.))
                             .flex_none()
-                            .child(text_input(&self.inputs.port, false, false, cx).w_full()),
+                            .child(self.spot(SettingsItem::ProxyPort, t))
+                            .child(
+                                field("settings-port", "Proxy port")
+                                    .focus(self.inputs.port.read(cx).focus_handle(cx))
+                                    .child(
+                                        text_input(&self.inputs.port, false, false, cx).w_full(),
+                                    ),
+                            ),
                     )
                     .child(
-                        field("settings-max-flows", "Keep at most")
+                        div().relative().min_w_0().flex_1()
+                            .child(self.spot(SettingsItem::MaxFlows, t))
+                            .child(field("settings-max-flows", "Keep at most")
                             .focus(self.inputs.max_flows.read(cx).focus_handle(cx))
-                            .flex_1()
                             .child(
                                 div()
                                     .id("settings-max-flows-box")
@@ -203,10 +216,11 @@ impl ConnectScreen {
                                                 div().text_color(t.fg).child("\u{a0}flows"),
                                             ),
                                     ),
-                            ),
+                            )),
                     ),
             )
             .child(option(
+                SettingsItem::AllowLan,
                 "settings-allow-lan",
                 form.allow_lan,
                 "Allow phones and other devices on the network",
@@ -218,6 +232,7 @@ impl ConnectScreen {
                 cx,
             ))
             .child(option(
+                SettingsItem::IgnoreCertErrors,
                 "settings-ignore-cert-errors",
                 form.ignore_upstream_cert_errors,
                 "Ignore certificate errors of servers",
@@ -226,6 +241,7 @@ impl ConnectScreen {
                 cx,
             ))
             .child(option(
+                SettingsItem::TraceLines,
                 "settings-trace-lines",
                 form.accept_trace_lines,
                 "Accept trace lines from apps",
@@ -254,11 +270,13 @@ impl ConnectScreen {
         )
         .child(
             div()
+                .relative()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
                 .text_size(px(11.))
                 .text_color(t.muted)
+                .child(self.spot(SettingsItem::Skip, t))
                 .child({
                     // The `<label>` around the field: a click on it reaches the field.
                     let field = self.inputs.skip.read(cx).focus_handle(cx);
@@ -303,9 +321,14 @@ impl ConnectScreen {
             .unwrap_or_else(|| "…".to_string());
         let updates = group(t, "Updates and look", 12., None)
             .child(
-                field("settings-endpoint", "Update server")
-                    .focus(self.inputs.endpoint.read(cx).focus_handle(cx))
-                    .child(text_input(&self.inputs.endpoint, false, false, cx).w_full()),
+                div()
+                    .relative()
+                    .child(self.spot(SettingsItem::UpdateServer, t))
+                    .child(
+                        field("settings-endpoint", "Update server")
+                            .focus(self.inputs.endpoint.read(cx).focus_handle(cx))
+                            .child(text_input(&self.inputs.endpoint, false, false, cx).w_full()),
+                    ),
             )
             .child(
                 div()
@@ -319,6 +342,7 @@ impl ConnectScreen {
                             .items_center()
                             .gap(px(10.))
                             .child(div().flex_1().flex_basis(px(180.)).child(option(
+                                SettingsItem::AutoCheck,
                                 "settings-auto-check",
                                 form.auto_check,
                                 "Check automatically",
@@ -327,10 +351,23 @@ impl ConnectScreen {
                                 cx,
                             )))
                             .child(
-                                button("settings-check-now")
-                                    .disabled(endpoint.is_empty() || checking)
-                                    .on_click(cx.listener(|this, _, _, cx| this.check_now(cx)))
-                                    .child(if checking { "Checking…" } else { "Check now" }),
+                                div()
+                                    .relative()
+                                    .flex_none()
+                                    .child(self.spot(SettingsItem::CheckNow, t))
+                                    .child(
+                                        button("settings-check-now")
+                                            .focus(self.control(SettingsItem::CheckNow))
+                                            .disabled(endpoint.is_empty() || checking)
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.check_now(cx)),
+                                            )
+                                            .child(if checking {
+                                                "Checking…"
+                                            } else {
+                                                "Check now"
+                                            }),
+                                    ),
                             ),
                     )
                     .child(
@@ -344,9 +381,14 @@ impl ConnectScreen {
             )
             .child(
                 // A menu, not a segmented row: seven choices would not fit the group's width.
-                field("settings-theme", "Theme")
+                div()
+                    .relative()
                     .self_start()
-                    .child(select(&self.inputs.theme, false, false, cx).w(px(200.))),
+                    .child(self.spot(SettingsItem::Theme, t))
+                    .child(
+                        field("settings-theme", "Theme")
+                            .child(select(&self.inputs.theme, false, false, cx).w(px(200.))),
+                    ),
             );
 
         vec![

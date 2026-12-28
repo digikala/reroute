@@ -17,6 +17,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 use reroute_host::system::adb::AndroidDevice;
 use reroute_logic::platform::{IS_WINDOWS, OS, THIS_MACHINE, THIS_MACHINE_TITLE};
+use reroute_logic::settings_search::SettingsItem;
 
 use super::page::{beside, bold, card, clipped, columns, inner_height, Block, Kind, Row};
 use super::{address, changes, form, has, heading_focused, CERTIFICATE_PAGE};
@@ -392,6 +393,7 @@ fn android_card(model: &Model, theme: &Theme, iw: u16) -> (Block, Block) {
         }
     }
     b.blank();
+    b.head(ConnectPart::Item(SettingsItem::AndroidProxy));
     b.runs(
         0,
         &[
@@ -500,6 +502,7 @@ fn ios_card(model: &Model, theme: &Theme, iw: u16) -> (Block, Block) {
     }
 
     let mut note = Block::new(iw);
+    note.head(ConnectPart::Item(SettingsItem::IosDevice));
     note.para(0, "A real iPhone or iPad:", theme.muted_text());
     let muted = theme.muted_text();
     let fg = theme.text();

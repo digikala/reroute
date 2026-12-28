@@ -31,7 +31,7 @@ use crate::commands::{self, run_flow_verb, FlowVerb, Stores};
 use crate::model::app::AppModel;
 use crate::model::devices::Devices;
 use crate::model::flows::Flows;
-use crate::model::ui::Ui;
+use crate::model::ui::{ConnectPart, Ui};
 use crate::theme::{ActiveTokens as _, Tokens};
 use crate::widgets::caption::tracked;
 use crate::widgets::drop_shadow;
@@ -41,6 +41,7 @@ use reroute_logic::command::{
     complete_word, matching_verbs, next_step, parse_command, stored_pattern, with_slot_value,
     Command, Parsed, SlotKind, Verb, VerbInfo, VERBS,
 };
+use reroute_logic::settings_search::{matching_settings, SettingsItem};
 use reroute_logic::suggest::{
     count_matching, suggest_keys, suggest_urls, KeySuggestion, UrlSuggestion, DEFAULT_LIMIT,
 };
@@ -91,6 +92,8 @@ enum Row {
     },
     /// A verb: Tab starts it, Enter runs it when it needs nothing more.
     Verb(VerbInfo),
+    /// Something on the Connect and Settings page, found by a word: goes to it.
+    Setting(SettingsItem),
     /// What Enter does with input that is no verb: jump to a flow, or find the text.
     /// `None` is the app's own line, `install cli`.
     Enter {
@@ -493,12 +496,14 @@ impl CommandBar {
                 Some(verb) => VERBS.iter().filter(|v| v.verb == verb).copied().collect(),
                 None => matching_verbs(&self.input),
             };
-            if !verbs.is_empty() {
+            let install_cli = commands::is_install_cli(&self.input);
+            let found = !verbs.is_empty();
+            if found {
                 sections.push(Section {
                     caption: Some("VERBS".into()),
                     rows: verbs.into_iter().map(Row::Verb).collect(),
                 });
-            } else if commands::is_install_cli(&self.input) {
+            } else if install_cli {
                 sections.push(Section {
                     caption: None,
                     rows: vec![Row::Enter {
@@ -506,7 +511,20 @@ impl CommandBar {
                         command: None,
                     }],
                 });
-            } else {
+            }
+            // The page's items before the search, so that Enter on `proxy` goes to the
+            // setting. A number is a flow's.
+            let number = matches!(parsed.command, Some(Command::Jump { .. }));
+            if !install_cli && !number {
+                let settings = matching_settings(&self.input);
+                if !settings.is_empty() {
+                    sections.push(Section {
+                        caption: Some("SETTINGS".into()),
+                        rows: settings.into_iter().map(Row::Setting).collect(),
+                    });
+                }
+            }
+            if !found && !install_cli {
                 match &parsed.command {
                     Some(command @ Command::Jump { id }) => sections.push(Section {
                         caption: None,
@@ -630,6 +648,13 @@ impl CommandBar {
         commands::run_command(command, method, &self.stores(), cx);
     }
 
+    fn go_to_setting(&mut self, item: SettingsItem, cx: &mut Context<Self>) {
+        self.close(cx);
+        self.ui.update(cx, |ui, cx| {
+            ui.open_connect(Some(ConnectPart::Item(item)), cx)
+        });
+    }
+
     fn on_flow(&mut self, verb: FlowVerb, cx: &mut Context<Self>) {
         let flow = self.focused_flow(cx);
         self.close(cx);
@@ -686,6 +711,7 @@ impl CommandBar {
         match row {
             Row::Flow { verb, .. } => self.on_flow(verb, cx),
             Row::Verb(info) => self.change(&format!("{} ", info.verb.name()), 0, window, cx),
+            Row::Setting(item) => self.go_to_setting(item, cx),
             Row::Enter {
                 command: Some(command),
                 ..
@@ -737,6 +763,10 @@ impl CommandBar {
         let shape = self.shape(cx);
         let row = shape.active.map(|at| shape.rows[at].clone());
         if !shape.tagged {
+            // Highlighted under a verb typed in full, it is what Enter means.
+            if let Some(Row::Setting(item)) = row {
+                return self.go_to_setting(item, cx);
+            }
             // A verb typed in full that is a whole command by itself runs: `diff` opens
             // Diff. Tab is how to go on to its slots.
             if shape.parsed.verb.is_some() {
@@ -985,6 +1015,19 @@ impl CommandBar {
                     )
                     .into_any_element()
             }
+            Row::Setting(item) => line(34.)
+                .child(fr(1.).child(truncate(
+                    SharedString::from(item.title()).into_any_element(),
+                )))
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(assets::MONO)
+                        .text_size(px(11.))
+                        .text_color(t.faint)
+                        .child(item.place()),
+                )
+                .into_any_element(),
             Row::Enter { text, .. } => line(34.)
                 .child(
                     div()
@@ -1580,6 +1623,79 @@ mod tests {
                 Some("Installed /usr/local/bin/reroute")
             );
         });
+    }
+
+    /// The settings listed for a line, and how many other rows come before and after.
+    fn settings_of(
+        bar: &Entity<CommandBar>,
+        line: &str,
+        cx: &mut VisualTestContext,
+    ) -> (usize, Vec<SettingsItem>, usize) {
+        bar.update_in(cx, |bar, window, cx| bar.change(line, 0, window, cx));
+        bar.update_in(cx, |bar, _, cx| {
+            let rows = bar.shape(cx).rows;
+            let is_setting = |row: &Row| matches!(row, Row::Setting(_));
+            let before = rows.iter().take_while(|row| !is_setting(row)).count();
+            let items: Vec<SettingsItem> = rows
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Setting(item) => Some(*item),
+                    _ => None,
+                })
+                .collect();
+            let after = rows.len() - before - items.len();
+            (before, items, after)
+        })
+    }
+
+    #[gpui::test]
+    fn a_word_of_the_settings_lists_them_before_the_search(cx: &mut TestAppContext) {
+        let (bar, cx) = open(cx);
+        let (before, items, after) = settings_of(&bar, "proxy", cx);
+        assert_eq!((before, items[0], after), (0, SettingsItem::ProxyPort, 1));
+        let (before, items, after) = settings_of(&bar, "MCP", cx);
+        assert_eq!((before, items[0], after), (0, SettingsItem::Agents, 1));
+        // Under the verbs that start so.
+        let (before, items, after) = settings_of(&bar, "trace", cx);
+        assert_eq!((before, after), (1, 0));
+        assert_eq!(items, [SettingsItem::TraceLines]);
+        // Other text only searches, a number only jumps, a tagged verb takes its own.
+        assert_eq!(settings_of(&bar, "token", cx), (1, vec![], 0));
+        assert_eq!(settings_of(&bar, "9090", cx), (1, vec![], 0));
+        assert!(settings_of(&bar, "find proxy", cx).1.is_empty());
+    }
+
+    #[gpui::test]
+    fn enter_on_a_setting_goes_to_it(cx: &mut TestAppContext) {
+        use crate::model::ui::View;
+        let (bar, cx) = open(cx);
+        // `trace` is a verb by itself: Enter runs it, unless the setting was chosen.
+        for (line, keys, item) in [
+            ("proxy", "enter", Some(SettingsItem::ProxyPort)),
+            ("mcp", "down enter", Some(SettingsItem::AgentsPort)),
+            ("theme", "down enter", Some(SettingsItem::Theme)),
+            ("trace", "down enter", Some(SettingsItem::TraceLines)),
+            ("trace", "enter", None),
+        ] {
+            open_in_ui(&bar, cx);
+            bar.update_in(cx, |bar, window, cx| {
+                bar.ui.update(cx, |ui, cx| ui.set_view(View::Capture, cx));
+                bar.change(line, 0, window, cx)
+            });
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+            assert!(!command_open(&bar, cx), "{line}");
+            bar.update_in(cx, |bar, _, cx| {
+                let ui = bar.ui.read(cx);
+                match item {
+                    Some(item) => {
+                        assert_eq!(ui.view, View::Connect, "{line}");
+                        assert_eq!(ui.connect_focus.part, Some(ConnectPart::Item(item)));
+                    }
+                    None => assert_eq!(ui.view, View::Trace, "{line}"),
+                }
+            });
+        }
     }
 
     #[gpui::test]

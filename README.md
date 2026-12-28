@@ -103,6 +103,8 @@ The window has one frame: the top bar, the view, and the status bar. Tools open 
 
 ⌘K (or a click on the command field) opens it. Opened empty, it lists actions for the focused flow, then every verb with its syntax and its live state. Type a verb: Tab completes it, and a line under the field shows each place of the command in turn. While a place is a URL, the bar suggests addresses from captured flows and says how many captured flows the rule would match. The arrow can be typed as `->`, `>` or ` to `. ↑ and ↓ move, Enter runs, Esc steps back.
 
+A word that names something on the Connect and Settings page finds it: `proxy`, `mcp`, `agents`, `ios`, `certificate`, `dark`. Enter opens the page with that control in view, lit for a moment and focused; nothing changes until you change it there. Settings come before the search, so to look for such a word in the traffic, type `find proxy` or take the last row.
+
 | Command | Enter does |
 | --- | --- |
 | `capture` | goes to capture |

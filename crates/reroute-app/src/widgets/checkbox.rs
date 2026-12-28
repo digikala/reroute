@@ -8,12 +8,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ElementId, MouseButton, Role, SharedString,
+    div, prelude::*, px, AnyElement, App, ElementId, FocusHandle, MouseButton, Role, SharedString,
     StyleRefinement, Toggled, Window,
 };
 use gpui_component::StyledExt as _;
 
-use super::{focus_ring, icon, reveal::stop_if, tooltip::tooltip};
+use super::{focus_ring, icon, reveal::stop_on, tooltip::tooltip};
 use crate::theme::ActiveTokens as _;
 
 type OnChange = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
@@ -28,6 +28,7 @@ pub struct Checkbox {
     disabled: bool,
     title: Option<SharedString>,
     on_change: Option<OnChange>,
+    focus: Option<FocusHandle>,
     style: StyleRefinement,
 }
 
@@ -40,6 +41,7 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Checkbox {
         disabled: false,
         title: None,
         on_change: None,
+        focus: None,
         style: StyleRefinement::default(),
     }
 }
@@ -72,6 +74,12 @@ impl Checkbox {
     /// Gets the value asked for (`!checked`).
     pub fn on_change(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
+        self
+    }
+
+    /// The focus it takes, for an owner that focuses it itself.
+    pub fn focus(mut self, focus: Option<&FocusHandle>) -> Self {
+        self.focus = focus.cloned();
         self
     }
 }
@@ -149,6 +157,6 @@ impl RenderOnce for Checkbox {
                 // `<span>{label}</span>`
                 this.child(div().flex().items_baseline().children(self.label))
             });
-        stop_if(enabled, checkbox)
+        stop_on(enabled, self.focus.as_ref(), checkbox)
     }
 }

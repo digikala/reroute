@@ -19,6 +19,7 @@ use reroute_logic::filters::{
     EMPTY_SCOPE,
 };
 use reroute_logic::pins::PinnedSort;
+use reroute_logic::settings_search::SettingsItem;
 
 use super::TICK_MS;
 
@@ -66,6 +67,8 @@ pub enum ConnectPart {
     Agents,
     Settings,
     Skip,
+    /// One thing on the page, as the command bar finds it.
+    Item(SettingsItem),
 }
 
 /// A rule that is not saved yet, handed to its tool's screen to be edited: what a flow
@@ -428,6 +431,11 @@ impl Ui {
     /// Opens Connect, scrolled to one of its parts when given.
     #[must_use]
     pub fn open_connect(&mut self, part: Option<ConnectPart>) -> bool {
+        // From one item of the page to another, nothing is left: unsaved settings stay as
+        // they are.
+        if self.view == View::Connect && matches!(part, Some(ConnectPart::Item(_))) {
+            return self.apply_leave(Leave::Connect(part));
+        }
         self.leaving(Leave::Connect(part))
     }
 

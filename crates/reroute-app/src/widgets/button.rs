@@ -3,12 +3,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight, MouseButton, Role,
-    SharedString, StyleRefinement, Toggled, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight,
+    MouseButton, Role, SharedString, StyleRefinement, Toggled, Window,
 };
 use gpui_component::StyledExt as _;
 
-use super::{focus_ring, reveal::stop_if, tooltip::tooltip};
+use super::{focus_ring, reveal::stop_on, tooltip::tooltip};
 use crate::theme::ActiveTokens as _;
 
 /// A click handler, as the widgets take it.
@@ -45,6 +45,7 @@ pub struct Button {
     pressed: Option<bool>,
     on_click: Option<OnClick>,
     children: Vec<AnyElement>,
+    focus: Option<FocusHandle>,
     style: StyleRefinement,
 }
 
@@ -60,6 +61,7 @@ pub fn button(id: impl Into<ElementId>) -> Button {
         pressed: None,
         on_click: None,
         children: Vec::new(),
+        focus: None,
         style: StyleRefinement::default(),
     }
 }
@@ -103,6 +105,12 @@ impl Button {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_click = Some(Rc::new(handler));
+        self
+    }
+
+    /// The focus it takes, for an owner that focuses it itself.
+    pub fn focus(mut self, focus: Option<&FocusHandle>) -> Self {
+        self.focus = focus.cloned();
         self
     }
 }
@@ -197,6 +205,6 @@ impl RenderOnce for Button {
             .when_some(self.title, |this, title| this.tooltip(tooltip(title)))
             .refine_style(&self.style)
             .children(self.children);
-        stop_if(enabled, button)
+        stop_on(enabled, self.focus.as_ref(), button)
     }
 }

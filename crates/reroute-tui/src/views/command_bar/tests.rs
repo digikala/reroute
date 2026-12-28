@@ -354,3 +354,55 @@ fn the_ctrl_k_closes_it_and_ctrl_q_still_quits() {
     );
     assert!(model.quit);
 }
+
+#[test]
+fn a_word_of_the_settings_lists_them_and_enter_goes_to_the_first() {
+    let mut model = open(120, 40);
+    typed(&mut model, "proxy");
+    let rows = shape(&mut model).rows;
+    assert!(matches!(rows[0], Row::Setting(SettingsItem::ProxyPort)));
+    // The search stays, last.
+    assert!(matches!(
+        rows.last(),
+        Some(Row::Enter { command: Some(Command::Find { text }), .. }) if text == "proxy"
+    ));
+    let out = shot(&mut model);
+    assert!(out.contains("SETTINGS") && out.contains("Settings · Engine"));
+    key(&mut model, KeyCode::Enter);
+    assert!(!model.ui.command_open);
+    assert_eq!(model.ui.view, View::Connect);
+    assert_eq!(
+        model.ui.connect_focus.part,
+        Some(ConnectPart::Item(SettingsItem::ProxyPort))
+    );
+}
+
+#[test]
+fn a_setting_under_a_verb_typed_in_full_is_chosen_with_the_arrows() {
+    // Enter alone runs the verb.
+    let mut model = open(120, 40);
+    typed(&mut model, "trace");
+    key(&mut model, KeyCode::Enter);
+    assert_eq!(model.ui.view, View::Trace);
+    let mut model = open(120, 40);
+    typed(&mut model, "trace");
+    key(&mut model, KeyCode::Down);
+    key(&mut model, KeyCode::Enter);
+    assert_eq!(
+        model.ui.connect_focus.part,
+        Some(ConnectPart::Item(SettingsItem::TraceLines))
+    );
+}
+
+#[test]
+fn other_text_and_numbers_list_no_settings() {
+    for line in ["token", "9090", "find proxy", "quit", "install cli"] {
+        let mut model = open(120, 40);
+        typed(&mut model, line);
+        let rows = shape(&mut model).rows;
+        assert!(
+            !rows.iter().any(|row| matches!(row, Row::Setting(_))),
+            "{line}: {rows:?}"
+        );
+    }
+}

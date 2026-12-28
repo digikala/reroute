@@ -9,7 +9,7 @@ use reroute_host::system::adb::AndroidDevice;
 use super::devices;
 use super::draft::DEFAULT_MCP_PORT;
 use super::parts::{
-    card_button, card_note, connect_card, copy_text, error_line, rich, CardVariant,
+    card_button, card_button_on, card_note, connect_card, copy_text, error_line, rich, CardVariant,
 };
 use super::{ConnectScreen, RowState};
 use crate::assets;
@@ -22,6 +22,7 @@ use crate::widgets::switch::switch;
 use crate::widgets::text_input::text_input;
 use crate::widgets::tooltip::tooltip;
 use reroute_logic::platform::{IS_WINDOWS, OS, THIS_MACHINE, THIS_MACHINE_TITLE};
+use reroute_logic::settings_search::SettingsItem;
 
 /// The page the engine serves the root certificate on, for a phone whose traffic goes
 /// through the proxy.
@@ -80,6 +81,13 @@ impl ConnectScreen {
             Some(_) => "Root certificate is not trusted yet",
         };
         let untrusted = ca.is_some_and(|ca| !ca.trusted_on_mac);
+        // What the certificate's search result focuses: what is left to do, else the file.
+        let certificate = self.control(SettingsItem::Certificate);
+        let (trust_focus, file_focus) = if untrusted && !self.trusting {
+            (certificate, None)
+        } else {
+            (None, certificate)
+        };
 
         connect_card(
             t,
@@ -91,9 +99,11 @@ impl ConnectScreen {
         )
         .child(
             div()
+                .relative()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
+                .child(self.spot(SettingsItem::Certificate, t))
                 .child(
                     div()
                         .flex()
@@ -104,6 +114,7 @@ impl ConnectScreen {
                         .when(untrusted, |this| {
                             this.child(
                                 button("connect-trust")
+                                    .focus(trust_focus)
                                     .size(ButtonSize::Sm)
                                     .disabled(self.trusting)
                                     .on_click(cx.listener(|this, _, _, cx| this.trust(cx)))
@@ -115,10 +126,11 @@ impl ConnectScreen {
                             )
                         })
                         .child(
-                            card_button(
+                            card_button_on(
                                 "connect-reveal",
                                 CardVariant::Ghost,
                                 ca.is_none(),
+                                file_focus,
                                 t,
                                 cx.listener(|this, _, _, cx| this.reveal(cx)),
                             )
@@ -159,23 +171,28 @@ impl ConnectScreen {
         )
         .child(
             div()
+                .relative()
                 .flex()
                 .flex_col()
                 .gap(px(4.))
+                .child(self.spot(SettingsItem::SystemProxy, t))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(switch(
-                            "connect-system-proxy",
-                            system_proxy,
-                            format!("Use Reroute as the {OS} proxy"),
-                            self.switching,
-                            cx.listener(|this, enabled: &bool, _, cx| {
-                                this.set_system_proxy(*enabled, cx)
-                            }),
-                        ))
+                        .child(
+                            switch(
+                                "connect-system-proxy",
+                                system_proxy,
+                                format!("Use Reroute as the {OS} proxy"),
+                                self.switching,
+                                cx.listener(|this, enabled: &bool, _, cx| {
+                                    this.set_system_proxy(*enabled, cx)
+                                }),
+                            )
+                            .focus(self.control(SettingsItem::SystemProxy)),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -210,15 +227,18 @@ impl ConnectScreen {
     fn cli_part(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let ui = self.ui.clone();
         div()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(4.))
+            .child(self.spot(SettingsItem::InstallCli, t))
             .child(
                 div().flex().child(
-                    card_button(
+                    card_button_on(
                         "connect-install-cli",
                         CardVariant::Ghost,
                         self.installing_cli,
+                        self.control(SettingsItem::InstallCli),
                         t,
                         cx.listener(|this, _, _, cx| this.install_cli(cx)),
                     )
@@ -359,7 +379,16 @@ impl ConnectScreen {
         )
         .child("Refresh")
         .into_any_element();
-        let content: Vec<AnyElement> = if let Some(error) = &self.android.error {
+        // The first device with buttons is where a search for them goes; without one, the
+        // certificate goes to what the card says instead, and the proxy to the address to
+        // type by hand.
+        let ready = self
+            .android
+            .list
+            .iter()
+            .flatten()
+            .position(|device| device.state == "device");
+        let mut content: Vec<AnyElement> = if let Some(error) = &self.android.error {
             vec![error_line(t, error.clone()).into_any_element()]
         } else {
             match &self.android.list {
@@ -370,10 +399,15 @@ impl ConnectScreen {
                 )],
                 Some(list) => list
                     .iter()
-                    .map(|device| self.android_row(t, device, address, cx))
+                    .enumerate()
+                    .map(|(at, device)| self.android_row(t, device, ready == Some(at), address, cx))
                     .collect(),
             }
         };
+        if ready.is_none() {
+            let state = self.spotted(SettingsItem::AndroidCertificate, content.remove(0), t);
+            content.insert(0, state);
+        }
         let ui = self.ui.clone();
         connect_card(
             t,
@@ -385,35 +419,46 @@ impl ConnectScreen {
         )
         .children(content)
         .child(
-            div().text_size(px(11.)).text_color(t.faint).child(
-                rich("android-by-hand")
-                    .text("By hand: Wi-Fi proxy ")
-                    .mono(address, t.fg)
-                    .text(" on a device, or ")
-                    .mono("10.0.2.2", t.fg)
-                    .text(" port ")
-                    .mono(&port.to_string(), t.fg)
-                    .text(" on an emulator."),
-            ),
+            div()
+                .relative()
+                .when(ready.is_none(), |this| {
+                    this.child(self.spot(SettingsItem::AndroidProxy, t))
+                })
+                .text_size(px(11.))
+                .text_color(t.faint)
+                .child(
+                    rich("android-by-hand")
+                        .text("By hand: Wi-Fi proxy ")
+                        .mono(address, t.fg)
+                        .text(" on a device, or ")
+                        .mono("10.0.2.2", t.fg)
+                        .text(" port ")
+                        .mono(&port.to_string(), t.fg)
+                        .text(" on an emulator."),
+                ),
         )
         .child(
-            card_note(t).child(
-                rich("android-snippet")
-                    .text("Apps trust it only if they opt in, usually in debug builds. ")
-                    .link(
-                        "Copy the network_security_config snippet",
-                        t.fg,
-                        true,
-                        move |_, cx| {
-                            copy_text(
-                                &ui,
-                                NETWORK_SECURITY_CONFIG.to_string(),
-                                "Snippet copied: add it to your debug build",
-                                cx,
-                            )
-                        },
-                    ),
-            ),
+            card_note(t)
+                .relative()
+                .child(self.spot(SettingsItem::AndroidSnippet, t))
+                .child(
+                    rich("android-snippet")
+                        .focus(self.control(SettingsItem::AndroidSnippet))
+                        .text("Apps trust it only if they opt in, usually in debug builds. ")
+                        .link(
+                            "Copy the network_security_config snippet",
+                            t.fg,
+                            true,
+                            move |_, cx| {
+                                copy_text(
+                                    &ui,
+                                    NETWORK_SECURITY_CONFIG.to_string(),
+                                    "Snippet copied: add it to your debug build",
+                                    cx,
+                                )
+                            },
+                        ),
+                ),
         )
         .into_any_element()
     }
@@ -422,9 +467,12 @@ impl ConnectScreen {
         &self,
         t: &Tokens,
         device: &AndroidDevice,
+        // Whether a search for the card's buttons goes to this device's.
+        spotted: bool,
         address: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let focus = |item| self.control(item).filter(|_| spotted);
         let serial = device.serial.clone();
         let row = self.android_rows.get(&serial).cloned().unwrap_or_default();
         let pushed = devices::pushed(cx, &serial);
@@ -444,6 +492,7 @@ impl ConnectScreen {
         let pointed = self.proxy_hover.as_deref() == Some(serial.as_str());
 
         div()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(6.))
@@ -451,6 +500,10 @@ impl ConnectScreen {
             .border_1()
             .border_color(t.line)
             .p(px(10.))
+            .when(spotted, |this| {
+                this.child(self.spot(SettingsItem::AndroidProxy, t))
+                    .child(self.spot(SettingsItem::AndroidCertificate, t))
+            })
             .child(
                 div().font_family(assets::MONO).text_size(px(12.)).child(match &name {
                     Some(name) => rich(SharedString::from(format!("android-name-{}", serial)))
@@ -470,10 +523,11 @@ impl ConnectScreen {
                 }
                 let proxy_button = if has_proxy {
                     // Done, so it wears the signal outline; pointing at it offers the undo.
-                    card_button(
+                    card_button_on(
                         SharedString::from(format!("android-proxy-{}", serial)),
                         CardVariant::Signal,
                         row.busy,
+                        focus(SettingsItem::AndroidProxy),
                         t,
                         toggle,
                     )
@@ -494,10 +548,11 @@ impl ConnectScreen {
                     })
                     .child(if pointed { "Clear proxy" } else { "Proxy set" })
                 } else {
-                    card_button(
+                    card_button_on(
                         SharedString::from(format!("android-proxy-{}", serial)),
                         CardVariant::Ghost,
                         row.busy,
+                        focus(SettingsItem::AndroidProxy),
                         t,
                         toggle,
                     )
@@ -505,7 +560,7 @@ impl ConnectScreen {
                     .tooltip(tooltip(format!("Points the device at {address}")))
                     .child("Set proxy")
                 };
-                let push_button = card_button(
+                let push_button = card_button_on(
                     SharedString::from(format!("android-push-{}", serial)),
                     if pushed.is_some() {
                         CardVariant::Signal
@@ -513,6 +568,7 @@ impl ConnectScreen {
                         CardVariant::Ghost
                     },
                     row.busy,
+                    focus(SettingsItem::AndroidCertificate),
                     t,
                     push,
                 )
@@ -644,7 +700,10 @@ impl ConnectScreen {
             .as_ref()
             .map_or("the Reroute CA".to_string(), |ca| ca.common_name.clone());
 
-        let content: Vec<AnyElement> = if let Some(error) = &self.ios.error {
+        // As on the Android card: the first simulator's button, or what the card says
+        // while there is none.
+        let listed = !IS_WINDOWS && self.ios.list.as_ref().is_some_and(|list| !list.is_empty());
+        let mut content: Vec<AnyElement> = if let Some(error) = &self.ios.error {
             vec![error_line(t, error.clone()).into_any_element()]
         } else if IS_WINDOWS {
             vec![quiet(
@@ -659,7 +718,9 @@ impl ConnectScreen {
                 }
                 Some(list) => list
                     .iter()
-                    .map(|sim| {
+                    .enumerate()
+                    .map(|(at, sim)| {
+                        let first = at == 0;
                         let installed = devices::installed(cx, &sim.udid);
                         let install = {
                             let (udid, name) = (sim.udid.clone(), sim.name.clone());
@@ -668,6 +729,10 @@ impl ConnectScreen {
                             })
                         };
                         div()
+                            .relative()
+                            .when(first, |this| {
+                                this.child(self.spot(SettingsItem::IosCertificate, t))
+                            })
                             .flex()
                             .items_center()
                             .gap(px(8.))
@@ -688,7 +753,7 @@ impl ConnectScreen {
                                     ),
                             )
                             .child(
-                                card_button(
+                                card_button_on(
                                     SharedString::from(format!("ios-install-{}", sim.udid)),
                                     if installed {
                                         CardVariant::Signal
@@ -696,6 +761,8 @@ impl ConnectScreen {
                                         CardVariant::Ghost
                                     },
                                     self.ios_busy.as_deref() == Some(sim.udid.as_str()),
+                                    self.control(SettingsItem::IosCertificate)
+                                        .filter(|_| first),
                                     t,
                                     install,
                                 )
@@ -716,6 +783,11 @@ impl ConnectScreen {
                     .collect(),
             }
         };
+
+        if self.ios.error.is_some() || !listed {
+            let state = self.spotted(SettingsItem::IosCertificate, content.remove(0), t);
+            content.insert(0, state);
+        }
 
         let steps: [AnyElement; 5] = [
             rich("ios-step-1")
@@ -759,12 +831,14 @@ impl ConnectScreen {
         })
         .child(
             div()
+                .relative()
                 .mt_auto()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
                 .text_size(px(12.))
                 .text_color(t.muted)
+                .child(self.spot(SettingsItem::IosDevice, t))
                 .child("A real iPhone or iPad:")
                 .child(
                     // `list-decimal pl-[18px]`, markers `font-mono text-[11px] text-faint`.
@@ -843,30 +917,37 @@ impl ConnectScreen {
         )
         .child(
             div()
+                .relative()
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(switch(
-                    "connect-agents",
-                    enabled,
-                    label.clone(),
-                    self.agents_busy || mcp.is_none(),
-                    // The switch applies at once, as `delegate on` does; the port waits
-                    // for Save with the other settings, because a port is typed a digit
-                    // at a time.
-                    cx.listener(move |this, enabled: &bool, _, cx| {
-                        this.apply_agents(*enabled, port, cx)
-                    }),
-                ))
+                .child(self.spot(SettingsItem::Agents, t))
+                .child(
+                    switch(
+                        "connect-agents",
+                        enabled,
+                        label.clone(),
+                        self.agents_busy || mcp.is_none(),
+                        // The switch applies at once, as `delegate on` does; the port waits
+                        // for Save with the other settings, because a port is typed a digit
+                        // at a time.
+                        cx.listener(move |this, enabled: &bool, _, cx| {
+                            this.apply_agents(*enabled, port, cx)
+                        }),
+                    )
+                    .focus(self.control(SettingsItem::Agents)),
+                )
                 .child(div().min_w_0().flex_1().child(label)),
         )
         .child(
             div()
+                .relative()
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .gap_x(px(10.))
                 .gap_y(px(4.))
+                .child(self.spot(SettingsItem::AgentsPort, t))
                 .child(
                     div()
                         .flex()
@@ -920,9 +1001,11 @@ impl ConnectScreen {
         })
         .child(
             div()
+                .relative()
                 .flex()
                 .items_center()
                 .gap(px(8.))
+                .child(self.spot(SettingsItem::AgentsAddress, t))
                 .child(
                     div()
                         .min_w_0()
@@ -932,7 +1015,7 @@ impl ConnectScreen {
                         .child(url.clone()),
                 )
                 .child(
-                    card_button("connect-copy-url", CardVariant::Ghost, false, t, {
+                    card_button_on("connect-copy-url", CardVariant::Ghost, false, self.control(SettingsItem::AgentsAddress), t, {
                         let (ui, url) = (self.ui.clone(), url.clone());
                         move |_, _, cx| copy_text(&ui, url.clone(), "Address copied", cx)
                     })
@@ -942,9 +1025,11 @@ impl ConnectScreen {
         )
         .child(
             div()
+                .relative()
                 .flex()
                 .items_start()
                 .gap(px(8.))
+                .child(self.spot(SettingsItem::AgentsCommand, t))
                 .child(
                     div()
                         .min_w_0()
@@ -955,7 +1040,7 @@ impl ConnectScreen {
                         .child(command.clone()),
                 )
                 .child(
-                    card_button("connect-copy-command", CardVariant::Ghost, false, t, {
+                    card_button_on("connect-copy-command", CardVariant::Ghost, false, self.control(SettingsItem::AgentsCommand), t, {
                         let ui = self.ui.clone();
                         move |_, _, cx| {
                             copy_text(&ui, command.clone(), "Command copied: run it in a terminal", cx)
