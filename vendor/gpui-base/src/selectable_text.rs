@@ -154,13 +154,18 @@ impl SelectableText {
         color: Hsla,
         window: &mut Window,
     ) {
-        let (Some(start), Some(end)) = (
-            layout.position_for_index(range.start),
-            layout.position_for_index(range.end),
-        ) else {
-            return;
+        let quads = if let Some(quads) = rtl_selection_quad_bounds(layout, &range) {
+            quads
+        } else {
+            let (Some(start), Some(end)) = (
+                layout.position_for_index(range.start),
+                layout.position_for_index(range.end),
+            ) else {
+                return;
+            };
+            selection_quad_bounds(start, end, layout.bounds(), layout.line_height())
         };
-        for bounds in selection_quad_bounds(start, end, layout.bounds(), layout.line_height()) {
+        for bounds in quads {
             window.paint_quad(PaintQuad {
                 bounds,
                 background: color.into(),
@@ -178,6 +183,66 @@ struct OwnedSelection {
     handle: TextSelectionHandle,
     // A drag changes the selection without a frame of its own.
     _refresh: Subscription,
+}
+
+/// Added for Reroute (see vendor/README.md): the boxes of a selection in text with
+/// right-to-left lines among the selected ones, around the letters it holds. `None` when
+/// they all read left to right.
+fn rtl_selection_quad_bounds(
+    layout: &gpui::TextLayout,
+    range: &Range<usize>,
+) -> Option<Vec<Bounds<Pixels>>> {
+    let text = layout.text();
+    let lines = layout.line_layouts();
+    let mut start = 0;
+    let has_rtl = lines.iter().zip(text.split('\n')).any(|(line, text)| {
+        let line_start = start;
+        start += text.len() + 1;
+        line_start < range.end
+            && range.start < start
+            && line.unwrapped_layout.spans(0..0, text).is_some()
+    });
+    if !has_rtl {
+        return None;
+    }
+    let line_height = layout.line_height();
+    let mut origin = layout.bounds().origin;
+    let mut line_start = 0;
+    let mut quads = Vec::new();
+    for (line, text) in lines.iter().zip(text.split('\n')) {
+        let line_end = line_start + text.len();
+        let from = range.start.clamp(line_start, line_end) - line_start;
+        let to = range.end.clamp(line_start, line_end) - line_start;
+        let unwrapped = &line.unwrapped_layout;
+        if from < to {
+            let spans = unwrapped.spans(from..to, text);
+            let spans = spans.unwrap_or_else(|| {
+                vec![(unwrapped.x_for_index(from), unwrapped.x_for_index(to))]
+            });
+            // A wrapped line is its one long row, cut at the glyphs that start the next.
+            let cuts = line
+                .wrap_boundaries
+                .iter()
+                .map(|cut| unwrapped.runs[cut.run_ix].glyphs[cut.glyph_ix].position.x);
+            let starts = std::iter::once(Pixels::ZERO).chain(cuts.clone());
+            let ends = cuts.chain([unwrapped.width]);
+            for (row, (start, end)) in starts.zip(ends).enumerate() {
+                let top = origin.y + line_height * row as f32;
+                for &(left, right) in &spans {
+                    let (left, right) = (left.max(start), right.min(end));
+                    if left < right {
+                        quads.push(Bounds::from_corners(
+                            Point::new(origin.x + left - start, top),
+                            Point::new(origin.x + right - start, top + line_height),
+                        ));
+                    }
+                }
+            }
+        }
+        origin.y += line.size(line_height).height;
+        line_start = line_end + 1;
+    }
+    Some(quads)
 }
 
 fn selection_quad_bounds(

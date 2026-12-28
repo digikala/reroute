@@ -1648,25 +1648,58 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         last_layout: &LastLayout,
         bounds: &Bounds<Pixels>,
     ) -> Option<Path> {
-        let corners = Self::layout_range_corners(&range, last_layout)?;
-        let points = frame_outline_points(&corners);
+        let rows = Self::layout_range_rows(&range, last_layout)?;
         let origin = bounds.origin + point(last_layout.text_origin_x, px(0.));
         let mut builder = gpui::PathBuilder::fill();
-        builder.move_to(origin + *points.first()?);
-        for point in points.iter().skip(1) {
-            builder.line_to(origin + *point);
+        // Patched for Reroute (see vendor/README.md): rows of one box each are one outline,
+        // as published. The boxes of a row that has several are outlines of their own.
+        for rows in rows.chunk_by(|row, next| row.len() == 1 && next.len() == 1) {
+            let corners = rows.concat();
+            let outlines = if rows.len() == 1 {
+                corners.chunks(1)
+            } else {
+                corners.chunks(corners.len())
+            };
+            for corners in outlines {
+                let points = frame_outline_points(corners);
+                builder.move_to(origin + *points.first()?);
+                for point in points.iter().skip(1) {
+                    builder.line_to(origin + *point);
+                }
+                builder.close();
+            }
         }
-        builder.close();
         builder.build().ok()
+    }
+
+    /// One box for each row of a range: around all of its boxes in that row.
+    fn layout_range_corners(
+        range: &Range<usize>,
+        last_layout: &LastLayout,
+    ) -> Option<Vec<Corners<Point<Pixels>>>> {
+        let rows = Self::layout_range_rows(range, last_layout)?;
+        let around = |row: &Vec<Corners<Point<Pixels>>>| {
+            let (first, last) = (row.first()?, row.last()?);
+            Some(Corners {
+                top_right: last.top_right,
+                bottom_right: last.bottom_right,
+                ..*first
+            })
+        };
+        Some(rows.iter().filter_map(around).collect())
     }
 
     /// Project a buffer range through the visible (non-folded) shaped lines.
     /// Half-open intersections give soft-wrap ends their trailing affinity and
     /// prevent ranges on later lines from painting an earlier line's first glyph.
-    fn layout_range_corners(
+    ///
+    /// Patched for Reroute (see vendor/README.md): each row has a box for every stretch of
+    /// it the range fills, from left to right. There is one, unless the row has
+    /// right-to-left text.
+    pub(crate) fn layout_range_rows(
         range: &Range<usize>,
         last_layout: &LastLayout,
-    ) -> Option<Vec<Corners<Point<Pixels>>>> {
+    ) -> Option<Vec<Vec<Corners<Point<Pixels>>>>> {
         let range = range.start.max(last_layout.visible_range_offset.start)
             ..range.end.min(last_layout.visible_range_offset.end);
         if range.is_empty() {
@@ -1674,7 +1707,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         }
 
         let mut y = last_layout.visible_top;
-        let mut corners = Vec::new();
+        let mut rows = Vec::new();
         for (ix, (&line_offset, line)) in last_layout
             .visible_line_byte_offsets
             .iter()
@@ -1694,26 +1727,30 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 let newline = is_last && range.start <= end && range.end > end;
                 if start_ix < end_ix || newline {
                     let row_x = line.row_x(row, last_layout.content_width);
-                    let left = row_x + shaped.x_for_index(start_ix.min(end) - offset);
-                    let right = row_x
-                        + if newline {
-                            shaped.width + last_layout.space_width
-                        } else {
-                            shaped.x_for_index(end_ix - offset)
-                        };
-                    corners.push(Corners {
-                        top_left: point(left, y),
-                        top_right: point(right, y),
-                        bottom_left: point(left, y + last_layout.line_height),
-                        bottom_right: point(right, y + last_layout.line_height),
+                    let mut spans =
+                        shaped.x_spans(start_ix.min(end) - offset..end_ix - offset);
+                    if newline {
+                        let right = shaped.width + last_layout.space_width;
+                        match spans.last_mut() {
+                            Some(last) if last.1 >= shaped.width => last.1 = right,
+                            _ => spans.push((shaped.width, right)),
+                        }
+                    }
+                    let boxes = spans.into_iter().map(|(left, right)| Corners {
+                        top_left: point(row_x + left, y),
+                        top_right: point(row_x + right, y),
+                        bottom_left: point(row_x + left, y + last_layout.line_height),
+                        bottom_right: point(row_x + right, y + last_layout.line_height),
                     });
+                    rows.push(boxes.collect::<Vec<_>>());
                 }
                 offset = end;
                 y += last_layout.line_height;
             }
             y += spacer_below;
         }
-        (!corners.is_empty()).then_some(corners)
+        rows.retain(|row| !row.is_empty());
+        (!rows.is_empty()).then_some(rows)
     }
 
     fn layout_range_decorations(

@@ -518,6 +518,101 @@ impl LineLayout {
         Some(best.map_or(index, |(caret, _)| caret))
     }
 
+    /// Where the characters of `range` are in the line, whose text is `text`: the left and
+    /// right edge of each stretch they fill, from left to right. In a line with
+    /// right-to-left text they can be in several places, and the carets at the ends of the
+    /// range do not tell where. `None` when the whole line reads left to right: there they
+    /// are one stretch, between those two carets.
+    ///
+    /// Added for Reroute (see vendor/README.md).
+    pub fn spans(&self, range: Range<usize>, text: &str) -> Option<Vec<(Pixels, Pixels)>> {
+        let glyphs = || self.runs.iter().flat_map(|run| run.glyphs.iter());
+        let in_order = glyphs()
+            .zip(glyphs().skip(1))
+            .all(|(glyph, next)| glyph.index <= next.index);
+        if in_order && !text.chars().any(is_rtl_letter) {
+            return None;
+        }
+        let clusters: Vec<Cluster> = self.clusters().collect();
+        let mut indices: Vec<usize> = clusters.iter().map(|cluster| cluster.index).collect();
+        indices.sort_unstable();
+        let mut spans: Vec<(Pixels, Pixels)> = Vec::new();
+        for cluster in &clusters {
+            let next = indices.partition_point(|&index| index <= cluster.index);
+            let end = indices.get(next).copied().unwrap_or(self.len);
+            let (from, to) = (range.start.max(cluster.index), range.end.min(end));
+            if from >= to {
+                continue;
+            }
+            let (left, right) = if cluster.is_rtl_letter(Some(text)) {
+                // Between two letters of a ligature is a place of its own. A mark goes
+                // with the letter it is on: its boundary is the next letter's.
+                let x_at = |index: usize| {
+                    if index == cluster.index {
+                        return cluster.end_x;
+                    }
+                    let rest = text.get(index..end).unwrap_or_default();
+                    rest.char_indices()
+                        .find(|&(_, c)| is_rtl_letter(c))
+                        .map_or(cluster.x, |(at, _)| cluster.x_inside(index + at, end))
+                };
+                (x_at(to), x_at(from))
+            } else if from == cluster.index {
+                (cluster.x, cluster.end_x)
+            } else {
+                continue;
+            };
+            if left >= right {
+                continue;
+            }
+            match spans.last_mut() {
+                Some(last) if last.1 >= left => last.1 = right,
+                _ => spans.push((left, right)),
+            }
+        }
+        Some(spans)
+    }
+
+    /// The places where one of `boundaries`, in the order of the text, is between two
+    /// letters of a right-to-left ligature: the index of the ligature, the boundary, and
+    /// the x of a caret on it. In the order of the text too. A mark on a letter is no
+    /// letter of its own, and has no share of the glyph.
+    ///
+    /// Added for Reroute (see vendor/README.md).
+    pub(crate) fn rtl_ligature_cuts(
+        &self,
+        boundaries: impl Iterator<Item = usize>,
+        text: &str,
+    ) -> Vec<(usize, usize, Pixels)> {
+        let is_letter = |index: usize| {
+            let rest = text.get(index..);
+            rest.and_then(|rest| rest.chars().next())
+                .is_some_and(is_rtl_letter)
+        };
+        let mut boundaries = boundaries.filter(|&index| is_letter(index)).peekable();
+        if boundaries.peek().is_none() {
+            return Vec::new();
+        }
+        let mut clusters: Vec<Cluster> = self.clusters().collect();
+        clusters.sort_by_key(|cluster| cluster.index);
+        let mut cuts = Vec::new();
+        let mut rank = 0;
+        for boundary in boundaries {
+            let index_at = |rank: usize| clusters.get(rank).map(|cluster| cluster.index);
+            while index_at(rank + 1).is_some_and(|next| next <= boundary) {
+                rank += 1;
+            }
+            let Some(cluster) = clusters.get(rank) else {
+                break;
+            };
+            let end = index_at(rank + 1).unwrap_or(self.len);
+            if cluster.index < boundary && boundary < end && is_letter(cluster.index) {
+                cuts.push((cluster.index, boundary, cluster.x_inside(boundary, end)));
+            }
+        }
+        cuts
+    }
+
     /// The glyphs of the line from left to right, those of one character as one cluster.
     ///
     /// A cluster starts no further right than the one after it: a glyph with no advance

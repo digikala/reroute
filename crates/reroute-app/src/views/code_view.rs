@@ -1368,6 +1368,287 @@ mod tests {
         assert_eq!(harness.read_with(cx, |harness, _| harness.backs), 0);
     }
 
+    // ------------------------------------------------------------ the find marks
+
+    /// On macOS only: these shape real Persian, with CoreText. `#[gpui::test]` lays every
+    /// line out left to right, where right-to-left text is like any other.
+    #[cfg(target_os = "macos")]
+    mod right_to_left {
+        use gpui::{TestDispatcher, UnderlineStyle};
+
+        use super::*;
+
+        const VIEWER: CodeViewOptions = CodeViewOptions {
+            language: BodyLanguage::Json,
+            editable: false,
+            wrap: true,
+            owns_find: true,
+            passes_escape: false,
+        };
+
+        fn shaping(test: impl FnOnce(&mut TestAppContext)) {
+            let text_system = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
+            let mut cx =
+                TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system);
+            cx.update(|cx| crate::assets::register_fonts(cx));
+            test(&mut cx);
+            cx.run_until_parked();
+            cx.quit();
+        }
+
+        fn find(code: &Entity<CodeView>, query: &str, index: isize, cx: &mut VisualTestContext) {
+            code.update(cx, |code, cx| code.set_find(Some((query, index)), cx));
+            cx.run_until_parked();
+        }
+
+        /// The left and right edges of what was painted in `color`, from left to right.
+        fn painted(color: Hsla, cx: &mut VisualTestContext) -> Vec<(f32, f32)> {
+            cx.update(|window, _| {
+                let scale = window.scale_factor();
+                let mut spans: Vec<(f32, f32)> = window
+                    .painted_quads()
+                    .iter()
+                    .filter(|quad| quad.background == color.into())
+                    .map(|quad| {
+                        let left = quad.bounds.origin.x.as_f32() / scale;
+                        (left, left + quad.bounds.size.width.as_f32() / scale)
+                    })
+                    .collect();
+                spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+                spans
+            })
+        }
+
+        /// Where a caret before the character at `at` is: the right edge of a Persian one.
+        fn caret(code: &Entity<CodeView>, at: usize, cx: &mut VisualTestContext) -> f32 {
+            code.read_with(cx, |code, cx| {
+                let bounds = code.editor.read(cx).range_to_bounds(&(at..at));
+                bounds.expect("laid out").origin.x.as_f32()
+            })
+        }
+
+        /// The left and right edges of a Persian word that has no ligature: from the right
+        /// edge of its first letter, a cell of the mono font for each. The caret after its
+        /// last letter is no help, as it can belong to what follows, on the other side.
+        fn edges(
+            code: &Entity<CodeView>,
+            word: &Range<usize>,
+            cx: &mut VisualTestContext,
+        ) -> (f32, f32) {
+            let right = caret(code, word.start, cx);
+            let cell = right - caret(code, word.start + 2, cx);
+            assert!(cell > 5., "Persian goes to the left: a cell is {cell}");
+            (right - cell * (word.len() / 2) as f32, right)
+        }
+
+        #[track_caller]
+        fn assert_spans(painted: &[(f32, f32)], expected: &[(f32, f32)]) {
+            let near = |a: f32, b: f32| (a - b).abs() <= 1.;
+            assert!(
+                painted.len() == expected.len()
+                    && painted
+                        .iter()
+                        .zip(expected)
+                        .all(|(a, b)| near(a.0, b.0) && near(a.1, b.1)),
+                "painted {painted:?}, expected {expected:?}"
+            );
+        }
+
+        fn ranges_of(text: &str, word: &str) -> Vec<Range<usize>> {
+            text.match_indices(word)
+                .map(|(at, word)| at..at + word.len())
+                .collect()
+        }
+
+        /// Each match in Persian text is marked where its letters are: in the middle of the
+        /// text and at its end, the one the user is on and the others.
+        #[test]
+        fn persian_matches_are_marked_where_they_are_shown() {
+            shaping(|cx| {
+                let text = "{\n  \"title\": \"بند درب قوری درب\",\n  \"n\": 1\n}";
+                let (_, code, cx) = view(cx, VIEWER, text);
+                let (mark, mark_dim) = cx.update(|_, cx| (cx.tokens().mark, cx.tokens().mark_dim));
+                let at = ranges_of(text, "درب");
+                assert_eq!(at.len(), 2);
+                for (current, other) in [(0, 1), (1, 0)] {
+                    find(&code, "درب", current as isize, cx);
+                    assert_eq!(code.read_with(cx, |code, _| code.match_count()), 2);
+                    let expected = [edges(&code, &at[current], cx)];
+                    assert_spans(&painted(mark, cx), &expected);
+                    let expected = [edges(&code, &at[other], cx)];
+                    assert_spans(&painted(mark_dim, cx), &expected);
+                }
+            });
+        }
+
+        /// A match over a Persian word and the Latin one beside it is marked on both, and
+        /// one in Latin text as before.
+        #[test]
+        fn matches_in_mixed_text_are_marked_where_they_are_shown() {
+            shaping(|cx| {
+                let text = "ab درب cd";
+                let options = CodeViewOptions {
+                    language: BodyLanguage::Text,
+                    ..VIEWER
+                };
+                let (_, code, cx) = view(cx, options, text);
+                let mark = cx.update(|_, cx| cx.tokens().mark);
+                let word = edges(&code, &ranges_of(text, "درب")[0], cx);
+                let (start, end) = (caret(&code, 0, cx), caret(&code, text.len(), cx));
+                let cell = caret(&code, 1, cx) - start;
+                for (query, expected) in [
+                    ("ab", (start, start + 2. * cell)),
+                    ("ab درب", (start, word.1)),
+                    ("درب cd", (word.0, end)),
+                    ("cd", (end - 2. * cell, end)),
+                ] {
+                    find(&code, query, 0, cx);
+                    assert_spans(&painted(mark, cx), &[expected]);
+                }
+            });
+        }
+
+        /// "لا" is one glyph: a match on one of its letters is marked on that letter's
+        /// half. Only the matches the user is not on: the text colour of the current one
+        /// keeps the ligature from forming.
+        #[test]
+        fn a_match_inside_a_ligature_has_its_share_of_it() {
+            shaping(|cx| {
+                let text = "ا سلام";
+                let options = CodeViewOptions {
+                    language: BodyLanguage::Text,
+                    ..VIEWER
+                };
+                let (_, code, cx) = view(cx, options, text);
+                let mark_dim = cx.update(|_, cx| cx.tokens().mark_dim);
+                let lam = text.find('ل').unwrap();
+                find(&code, "ا", 0, cx);
+                let (right, middle, left) = (
+                    caret(&code, lam, cx),
+                    caret(&code, lam + 2, cx),
+                    caret(&code, lam + 4, cx),
+                );
+                assert!(left < middle && middle < right);
+                assert_spans(&painted(mark_dim, cx), &[(left, middle)]);
+            });
+        }
+
+        /// The boxes a selection, or a match of the editor's own search, is drawn as.
+        fn boxes(
+            code: &Entity<CodeView>,
+            range: &Range<usize>,
+            cx: &mut VisualTestContext,
+        ) -> Vec<(f32, f32)> {
+            code.read_with(cx, |code, cx| {
+                let rects = code.editor.read(cx).range_rects(range);
+                let spans = rects.iter().map(|rect| {
+                    let left = rect.origin.x.as_f32();
+                    (left, left + rect.size.width.as_f32())
+                });
+                spans.collect()
+            })
+        }
+
+        /// A selection covers the letters it holds: in the middle of Persian text, at its
+        /// end, where the caret after it belongs to what follows, and across its edges,
+        /// where the letters are in two places.
+        #[test]
+        fn a_selection_covers_the_letters_it_holds() {
+            shaping(|cx| {
+                let text = "ab: \"بند درب قوری\", cd";
+                let options = CodeViewOptions {
+                    language: BodyLanguage::Text,
+                    ..VIEWER
+                };
+                let (_, code, cx) = view(cx, options, text);
+                let at = |word: &str| ranges_of(text, word).remove(0);
+                let (first, middle, last) = (at("بند"), at("درب"), at("قوری"));
+                for word in [&first, &middle, &last] {
+                    let expected = [edges(&code, word, cx)];
+                    assert_spans(&boxes(&code, word, cx), &expected);
+                }
+                // From "ab" into the Persian: the letters before it and the word on the
+                // right, with the rest of the Persian between them.
+                let start = caret(&code, 0, cx);
+                let (word, all) = (edges(&code, &first, cx), edges(&code, &last, cx).0);
+                assert_spans(&boxes(&code, &(0..first.end), cx), &[(start, all), word]);
+                // All of it is one box again.
+                let end = caret(&code, text.len(), cx);
+                assert_spans(&boxes(&code, &(0..text.len()), cx), &[(start, end)]);
+                // Latin text as before.
+                let cell = caret(&code, 1, cx) - start;
+                assert_spans(&boxes(&code, &(0..2), cx), &[(start, start + 2. * cell)]);
+            });
+        }
+
+        /// A selection over lines goes from its first letter to the end of that line, and
+        /// ends on its last letter. The end of a line that is selected has a cell after it.
+        #[test]
+        fn a_selection_over_lines_covers_the_letters_it_holds() {
+            shaping(|cx| {
+                let text = "ab \"بند درب\"\ncd\nef \"قوری مدل\"";
+                let options = CodeViewOptions {
+                    language: BodyLanguage::Text,
+                    ..VIEWER
+                };
+                let (_, code, cx) = view(cx, options, text);
+                let at = |word: &str| ranges_of(text, word).remove(0);
+                let (from, to) = (at("درب"), at("قوری"));
+                let cell = caret(&code, 1, cx) - caret(&code, 0, cx);
+                let (line, line_end) = (caret(&code, 0, cx), caret(&code, from.end + 1, cx));
+                let (first, last) = (edges(&code, &from, cx), edges(&code, &to, cx));
+                // The quote that ends the first line is beside its first Persian word, and
+                // the one that starts the third line beside its last, "مدل".
+                let quote = caret(&code, to.start - 1, cx) + cell;
+                let expected = [
+                    first,
+                    (line_end - cell, line_end + cell),
+                    (line, line + 3. * cell),
+                    (line, quote),
+                    last,
+                ];
+                assert_spans(&boxes(&code, &(from.start..to.end), cx), &expected);
+            });
+        }
+
+        /// The styles that go with the glyphs, such as colours and underlines, are found
+        /// the same way.
+        #[test]
+        fn text_styles_in_persian_are_drawn_where_they_belong() {
+            shaping(|cx| {
+                let text = "بند درب قوری";
+                let options = CodeViewOptions {
+                    language: BodyLanguage::Text,
+                    ..VIEWER
+                };
+                let (_, code, cx) = view(cx, options, text);
+                let word = ranges_of(text, "درب").remove(0);
+                let style = HighlightStyle {
+                    underline: Some(UnderlineStyle {
+                        thickness: px(1.),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                code.update(cx, |code, cx| {
+                    code.set_marks(text, vec![TextDecoration::new(word.clone(), style)], cx)
+                });
+                cx.run_until_parked();
+                let expected = edges(&code, &word, cx);
+                let painted: Vec<(f32, f32)> = cx.update(|window, _| {
+                    let scale = window.scale_factor();
+                    let underlines = window.painted_underlines();
+                    let spans = underlines.iter().map(|line| {
+                        let left = line.bounds.origin.x.as_f32() / scale;
+                        (left, left + line.bounds.size.width.as_f32() / scale)
+                    });
+                    spans.collect()
+                });
+                assert_spans(&painted, &[expected]);
+            });
+        }
+    }
+
     #[gpui::test]
     fn escape_goes_on_to_the_window_when_the_owner_asks(cx: &mut TestAppContext) {
         let options = CodeViewOptions {

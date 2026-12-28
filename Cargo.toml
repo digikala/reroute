@@ -56,8 +56,9 @@ all = { level = "warn", priority = -1 }
 # The caret and the mouse in right-to-left text, on every platform: gpui 0.3.0 places a
 # caret and reads a press as if every line ran left to right, and gpui-base 1.0.0 moves
 # the caret in the order of the text, so Persian and Arabic in an input could not be
-# selected with the mouse or walked through with Left and Right. vendor/README.md says
-# what changed in each. Drop these when the releases have the fix.
+# selected with the mouse or walked through with Left and Right. It also lost the styles
+# inside such text, the marks of a search among them. vendor/README.md says what changed
+# in each. Drop these when the releases have the fix.
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }
 gpui-base = { path = "vendor/gpui-base" }

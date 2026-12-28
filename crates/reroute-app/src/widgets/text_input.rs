@@ -194,6 +194,126 @@ mod tests {
         assert_eq!(input.read_with(cx, |input, _| input.selected_range()), 0..8);
     }
 
+    /// Text that is only read and selected, as in the script console.
+    struct Selectable {
+        text: SharedString,
+        width: Pixels,
+    }
+
+    const SELECTED: gpui::Hsla = gpui::Hsla {
+        h: 0.3,
+        s: 1.,
+        l: 0.4,
+        a: 1.,
+    };
+
+    impl Render for Selectable {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let text = gpui_base::SelectableText::new("text", self.text.clone());
+            div()
+                .size_full()
+                .child(div().w(self.width).child(text.selection_color(SELECTED)))
+        }
+    }
+
+    /// `text` in a column of `width`, and the same text shaped as one line.
+    fn selectable<'a>(
+        cx: &'a mut TestAppContext,
+        text: &str,
+        width: Pixels,
+    ) -> (gpui::ShapedLine, &'a mut VisualTestContext) {
+        cx.update(gpui_component::init);
+        let text = SharedString::from(text.to_string());
+        let shown = text.clone();
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| Selectable { text: shown, width });
+            gpui_component::Root::new(view, window, cx)
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let line = cx.update(|window, _| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            let run = style.to_run(text.len());
+            window.text_system().shape_line(text, size, &[run], None)
+        });
+        (line, cx)
+    }
+
+    /// Drags from one point to the other: the boxes the selection is drawn as.
+    fn drag(
+        from: gpui::Point<Pixels>,
+        to: gpui::Point<Pixels>,
+        cx: &mut VisualTestContext,
+    ) -> Vec<gpui::Bounds<Pixels>> {
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = window.painted_quads();
+            let selected = quads
+                .iter()
+                .filter(|quad| quad.background == SELECTED.into());
+            selected
+                .map(|quad| quad.bounds.map(|length| px(length.as_f32() / scale)))
+                .collect()
+        })
+    }
+
+    /// A drag over the last Persian word before a quote selects it, and is drawn on it.
+    #[test]
+    fn selectable_persian_text_is_marked_where_it_is_selected() {
+        shaping(|cx| {
+            let text = "ab: \"بند درب\", cd";
+            let (line, cx) = selectable(cx, text, px(400.));
+            // The Persian starts on the right, so its last word is beside the first quote.
+            let word = text.find("درب").unwrap();
+            let glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter());
+            let left = glyphs
+                .filter(|glyph| (word..word + "درب".len()).contains(&glyph.index))
+                .map(|glyph| glyph.position.x)
+                .min()
+                .unwrap();
+            let right = line.x_for_index(word);
+            assert!(left > px(0.) && left < right);
+            let y = px(8.);
+            let boxes = drag(point(right - px(1.), y), point(left + px(1.), y), cx);
+            let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+            assert!(
+                matches!(boxes[..], [word] if near(word.left(), left) && near(word.right(), right)),
+                "painted {boxes:?}, the word is {left:?} to {right:?}"
+            );
+        });
+    }
+
+    /// Text that wraps is marked on each of its rows, all of it and no more.
+    #[test]
+    fn selectable_persian_text_that_wraps_is_marked_on_every_row() {
+        shaping(|cx| {
+            let width = px(100.);
+            let (line, cx) = selectable(cx, "one two بند درب قوری مدل three four", width);
+            let boxes = drag(point(px(0.), px(1.)), point(width, px(500.)), cx);
+            let mut tops: Vec<Pixels> = boxes.iter().map(|row| row.top()).collect();
+            tops.dedup();
+            assert!(tops.len() >= 2, "{boxes:?}");
+            assert_eq!(tops.len(), boxes.len(), "one box a row: {boxes:?}");
+            let height = boxes[0].size.height;
+            for (row, bounds) in boxes.iter().enumerate() {
+                assert!((bounds.top() - height * row as f32).abs() <= px(1.));
+                assert!(bounds.left().abs() <= px(1.) && bounds.right() <= width + px(1.));
+            }
+            let marked = boxes.iter().fold(px(0.), |sum, row| sum + row.size.width);
+            let slack = px(boxes.len() as f32);
+            assert!(
+                (marked - line.width).abs() <= slack,
+                "{marked:?} of {:?}",
+                line.width
+            );
+        });
+    }
+
     /// One Persian letter, alone or between spaces, has no neighbor that shows which
     /// way it reads: the letter itself does. Its start is still on its right.
     #[test]
@@ -721,5 +841,52 @@ mod line_layout_tests {
             .map(|&x| layout.closest_index_for_x(px(x)))
             .collect();
         assert_eq!(indices, [0, 0, 1, 1, 3, 3, 4, 4]);
+    }
+
+    /// Where the characters of a range are, on the same kind of line: "ab", then a letter
+    /// (2), a ligature of two letters (4 and 6) and a letter with a mark on it (8 and 10),
+    /// from right to left, then "c" (12).
+    #[test]
+    fn the_characters_of_a_range_are_where_they_are_shown() {
+        let text = "ab\u{633}\u{644}\u{627}\u{628}\u{650}c"; // سلابِ
+        let line = LineLayout {
+            len: text.len(),
+            ..make_layout(vec![
+                glyph_at(0., 0),
+                glyph_at(10., 1),
+                glyph_at(20., 8),
+                glyph_at(30., 4),
+                glyph_at(50., 2),
+                glyph_at(60., 12),
+            ])
+        };
+        let spans = |range: std::ops::Range<usize>| {
+            let spans = line.spans(range, text).expect("a right-to-left line");
+            spans
+                .iter()
+                .map(|(left, right)| (left.as_f32(), right.as_f32()))
+                .collect::<Vec<_>>()
+        };
+        // Each letter, and the last one, whose end is on its left.
+        assert_eq!(spans(2..4), [(50., 60.)]);
+        assert_eq!(spans(8..12), [(20., 30.)]);
+        // Half of the ligature each.
+        assert_eq!(spans(4..6), [(40., 50.)]);
+        assert_eq!(spans(6..8), [(30., 40.)]);
+        // A letter without its mark is the whole letter; the mark alone has no place.
+        assert_eq!(spans(8..10), [(20., 30.)]);
+        assert_eq!(spans(10..12), []);
+        // Over the edges of the right-to-left text, in two places until it is all there.
+        assert_eq!(spans(0..4), [(0., 20.), (50., 60.)]);
+        assert_eq!(spans(6..13), [(20., 40.), (60., 100.)]);
+        assert_eq!(spans(0..13), [(0., 100.)]);
+        assert_eq!(spans(3..3), []);
+
+        // A line that all reads left to right answers with its carets.
+        let line = LineLayout {
+            len: 2,
+            ..make_layout(vec![glyph_at(0., 0), glyph_at(10., 1)])
+        };
+        assert_eq!(line.spans(0..1, "ab"), None);
     }
 }

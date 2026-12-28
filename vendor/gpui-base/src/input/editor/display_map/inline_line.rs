@@ -202,6 +202,58 @@ impl InputLine {
                 }),
         }
     }
+    /// Added for Reroute (see vendor/README.md): where the characters of `range` are in the
+    /// row, by the left and right edge of each stretch they fill, from left to right. One
+    /// stretch between the carets at the ends of the range, unless the row has right-to-left
+    /// text.
+    pub(crate) fn x_spans(&self, range: Range<usize>) -> Vec<(Pixels, Pixels)> {
+        let between_carets = || {
+            vec![(
+                self.x_for_index(range.start),
+                self.x_for_index(range.end),
+            )]
+        };
+        let fragments = match &self.content {
+            Content::Text(line) => {
+                return line.spans(range.clone()).unwrap_or_else(between_carets);
+            }
+            Content::Inline(fragments) => fragments,
+        };
+        let mut has_rtl = false;
+        let mut spans: Vec<(Pixels, Pixels)> = Vec::new();
+        for f in fragments {
+            let (from, to) = (range.start.max(f.range.start), range.end.min(f.range.end));
+            let parts = if f.range.is_empty() {
+                // An inlay belongs to a range that goes on past it, on the side its caret
+                // is not.
+                let at = f.range.start;
+                let inside = (range.start < at || (range.start == at && f.caret_before))
+                    && (at < range.end || (at == range.end && !f.caret_before));
+                if !inside {
+                    continue;
+                }
+                vec![(px(0.), f.width)]
+            } else if from >= to {
+                continue;
+            } else {
+                let local = from - f.range.start..to - f.range.start;
+                match f.text.as_ref().and_then(|line| line.spans(local)) {
+                    Some(parts) => {
+                        has_rtl = true;
+                        parts
+                    }
+                    None => vec![(f.x_for_index(from) - f.x, f.x_for_index(to) - f.x)],
+                }
+            };
+            for (left, right) in parts {
+                match spans.last_mut() {
+                    Some(last) if last.1 >= f.x + left => last.1 = f.x + right,
+                    _ => spans.push((f.x + left, f.x + right)),
+                }
+            }
+        }
+        if has_rtl { spans } else { between_carets() }
+    }
     /// Added for Reroute (see vendor/README.md): `gpui::LineLayout::index_beside`.
     pub(crate) fn index_beside(
         &self,

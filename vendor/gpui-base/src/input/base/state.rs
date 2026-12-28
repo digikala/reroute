@@ -5140,6 +5140,25 @@ impl<M: InputModeKind> InputBaseState<M> {
         ))
     }
 
+    /// Added for Reroute (see vendor/README.md): the boxes a selection or a search match
+    /// over `range` is drawn as, from the top row down and from left to right. Empty when
+    /// the range is not laid out.
+    pub fn range_rects(&self, range: &Range<usize>) -> Vec<Bounds<Pixels>> {
+        let (Some(last_layout), Some(last_bounds)) = (self.last_layout.as_ref(), self.last_bounds)
+        else {
+            return Vec::new();
+        };
+        let origin = last_bounds.origin + point(last_layout.text_origin_x, px(0.));
+        super::element::TextElement::<M>::layout_range_rows(range, last_layout)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|corners| {
+                Bounds::from_corners(origin + corners.top_left, origin + corners.bottom_right)
+            })
+            .collect()
+    }
+
     /// Return the rendered bounds of a zero-based buffer row, across its soft wraps.
     ///
     /// The bounds span the input from the gutter to the right edge, and follow the
