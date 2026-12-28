@@ -12,6 +12,7 @@ mod devices;
 mod draft;
 mod parts;
 mod settings;
+mod spots;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -45,6 +46,7 @@ use devices::Listed;
 use draft::{agents_port, changes, digits, engine_of, saved_form, shown, Changes, SettingsForm};
 use parts::{BoundsCell, SkipResize};
 use settings::CheckState;
+use spots::Spots;
 
 /// The screen for `View::Connect`: kept while Connect is painted frame after frame, made
 /// anew when it is shown again (React mounts `ConnectScreen` with the view).
@@ -97,6 +99,7 @@ pub struct ConnectScreen {
     scroll: ScrollHandle,
     headings: Headings,
     bounds: PartBounds,
+    spots: Spots,
     /// The `connect_focus` last acted on, and whether the settings were loaded then: the
     /// effect of ConnectScreen.tsx runs again once Settings and Skip exist.
     focused: Option<(u64, bool)>,
@@ -305,6 +308,7 @@ impl ConnectScreen {
                 settings: cx.focus_handle(),
             },
             bounds: PartBounds::default(),
+            spots: Spots::new(cx),
             focused: None,
             ca: None,
             ca_error: None,
@@ -597,6 +601,7 @@ impl ConnectScreen {
                 Some(self.inputs.skip.read(cx).focus_handle(cx)),
             ),
             ConnectPart::Skip => return,
+            ConnectPart::Item(item) => return self.go_to(item, window, cx),
         };
         let target = bounds.get();
         let viewport = self.scroll.bounds();
@@ -766,6 +771,7 @@ fn columns(width: Pixels, items: usize) -> u16 {
 impl Render for ConnectScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.take_focus_request(window, cx);
+        self.hold_item(window, cx);
         let t = cx.tokens().clone();
         let (ip, port) = self.address(cx);
         let address = format!("{ip}:{port}");

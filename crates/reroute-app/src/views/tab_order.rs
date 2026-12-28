@@ -15,6 +15,15 @@ use reroute_logic::mock_traffic::{default_rules, Mock, MockOptions};
 
 /// A whole window with the mock's flows, one with a JSON answer selected.
 fn window(cx: &mut TestAppContext) -> (Entity<Ui>, &mut VisualTestContext) {
+    let (ui, _, cx) = window_of(AppModel::default(), cx);
+    (ui, cx)
+}
+
+/// `window`, with the rest of the app's model as given.
+pub(crate) fn window_of(
+    app: AppModel,
+    cx: &mut TestAppContext,
+) -> (Entity<Ui>, Entity<AppModel>, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         crate::theme::apply(
@@ -50,7 +59,7 @@ fn window(cx: &mut TestAppContext) -> (Entity<Ui>, &mut VisualTestContext) {
     cx.update(|cx| cx.set_global(crate::bridge::test_host(mock)));
     let app = cx.new(|_| AppModel {
         rules: Some(default_rules()),
-        ..AppModel::default()
+        ..app
     });
     let flows = cx.new(|_| Flows::default());
     flows.update(cx, |flows, _| flows.apply(events));
@@ -58,20 +67,21 @@ fn window(cx: &mut TestAppContext) -> (Entity<Ui>, &mut VisualTestContext) {
     ui.update(cx, |ui, cx| ui.select(vec![json], Some(json), cx));
     let devices = cx.new(|_| Devices::default());
     let menu_bar = cx.update(|cx| crate::menu::MenuBar::start(ui.clone(), app.clone(), cx));
-    let frame_ui = ui.clone();
+    let (frame_ui, frame_app) = (ui.clone(), app.clone());
     let (_root, cx) = cx.add_window_view(|window, cx| {
-        let frame = cx.new(|cx| Frame::new(app, flows, frame_ui, devices, menu_bar, window, cx));
+        let frame =
+            cx.new(|cx| Frame::new(frame_app, flows, frame_ui, devices, menu_bar, window, cx));
         gpui_component::Root::new(frame, window, cx)
     });
     // Focus and blur are only heard in an active window.
     cx.update(|window, _| window.activate_window());
     cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
     settle(cx);
-    (ui, cx)
+    (ui, app, cx)
 }
 
 /// Tests have no frame loop: the frames a view change waits for.
-fn settle(cx: &mut VisualTestContext) {
+pub(crate) fn settle(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     for _ in 0..2 {
         cx.update(|window, cx| window.simulate_next_frame(cx));

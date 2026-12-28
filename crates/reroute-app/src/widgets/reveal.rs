@@ -132,6 +132,22 @@ pub fn stop_if<E: InteractiveElement + IntoElement + 'static>(on: bool, element:
     }
 }
 
+/// `stop_if` on a handle of the owner's, for a control the owner focuses itself; on one
+/// of its own when none is given.
+pub fn stop_on<E: InteractiveElement + IntoElement + 'static>(
+    on: bool,
+    focus: Option<&FocusHandle>,
+    element: E,
+) -> Reveal<E> {
+    match focus.filter(|_| on) {
+        Some(focus) => {
+            let focus = focus.clone().tab_stop(true);
+            reveal(&focus, element.track_focus(&focus))
+        }
+        None => stop_if(on, element),
+    }
+}
+
 impl<E: IntoElement + 'static> Reveal<E> {
     /// Changes the element inside, for what is not a style (an `aria-label`).
     pub fn inner(mut self, f: impl FnOnce(E) -> E) -> Self {

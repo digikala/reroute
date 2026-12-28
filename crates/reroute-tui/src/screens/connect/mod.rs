@@ -9,7 +9,8 @@
 //! `k` a row, PageUp and PageDown or Ctrl+D and Ctrl+U half a screen, Home and End or
 //! `g` and `G` to the ends; a control that gets the focus is scrolled into view
 //! (`widgets::reveal`), and a part asked for (`connect android`, `skip`, Ctrl+,) comes to
-//! the top with its heading focused, as `bring_into_view` does. Tab walks the controls
+//! the top with its heading focused, as `bring_into_view` does; an item found in the
+//! command bar comes to the middle with its control focused. Tab walks the controls
 //! in the page's order. Esc in a field leaves it for the part's heading; Esc elsewhere
 //! goes back to capture, through the leave guard while the settings are unsaved (the
 //! unsaved bar: Save, Discard, Stay).
@@ -35,6 +36,7 @@ use ratatui::Frame;
 use reroute_host::mcp::McpPrefs;
 use reroute_host::update::UpdatePrefs;
 use reroute_logic::platform::THIS_MACHINE;
+use reroute_logic::settings_search::SettingsItem;
 use reroute_logic::theme::parse_theme_choice;
 
 use crate::actions::{self, Action};
@@ -335,6 +337,24 @@ pub fn refresh(model: &mut Model) {
             Some(part) => bring_into_view(model, part, loaded),
         }
     }
+    focus_late_control(model);
+}
+
+/// An item's control that was not on the page when it was gone to (the devices are still
+/// asked for) takes the focus from its card's heading once it is.
+fn focus_late_control(model: &mut Model) {
+    let Some(part @ ConnectPart::Item(_)) = model.connect.anchor else {
+        return;
+    };
+    if !matches!(model.focus, Focus::Screen(ScreenPart::Connect(_))) {
+        return;
+    }
+    let page = page_of(model, &Theme::dark());
+    if let Some((_, focus @ Focus::Screen(ScreenPart::ConnectStop(_)))) =
+        landing(&page, part, viewport(model))
+    {
+        rest_on(model, focus);
+    }
 }
 
 /// The focus put somewhere without scrolling to it (where the app's focus rests on the
@@ -356,28 +376,82 @@ fn viewport(model: &Model) -> u16 {
 }
 
 /// `bring_into_view`: the part's top a row below the top of the screen, its heading
-/// (or the skip list's field) focused. Settings and Skip exist once the settings are
-/// loaded.
+/// (or the skip list's field) focused, or an item in the middle with its control focused.
+/// Settings and Skip exist once the settings are loaded.
 fn bring_into_view(model: &mut Model, part: ConnectPart, loaded: bool) {
-    if part == ConnectPart::Skip && !loaded {
+    let in_settings = match part {
+        ConnectPart::Skip => true,
+        ConnectPart::Item(item) => item.card().is_none(),
+        _ => false,
+    };
+    if in_settings && !loaded {
         return;
     }
     let page = page_of(model, &Theme::dark());
-    let Some(top) = page.head_y(part) else {
+    let Some((scroll, focus)) = landing(&page, part, viewport(model)) else {
         return;
     };
     let max = page.y().saturating_sub(viewport(model));
-    model.connect.scroll = top.saturating_sub(1).min(max);
-    rest_on(model, anchor_focus(part));
+    model.connect.scroll = scroll.min(max);
+    rest_on(model, focus);
     model.connect.anchor = Some(part);
 }
 
-/// What has the focus while a part is brought into view.
-fn anchor_focus(part: ConnectPart) -> Focus {
-    if part == ConnectPart::Skip {
-        stop_focus(ConnectStop::SkipField)
-    } else {
-        heading(part)
+/// The first row on screen and the focus while a part is brought into view.
+fn landing(page: &page::Block, part: ConnectPart, viewport: u16) -> Option<(u16, Focus)> {
+    let below_top = |top: u16| top.saturating_sub(1);
+    let ConnectPart::Item(item) = part else {
+        let focus = if part == ConnectPart::Skip {
+            stop_focus(ConnectStop::SkipField)
+        } else {
+            heading(part)
+        };
+        return Some((below_top(page.head_y(part)?), focus));
+    };
+    let middle = |y: u16, h: u16| (y + h / 2).saturating_sub(viewport / 2);
+    if let Some(at) = page.items.iter().find(|at| is_control_of(at.stop, item)) {
+        return Some((middle(at.y, at.h), stop_focus(at.stop)));
+    }
+    // Without a control (the steps for an iPhone, no device connected) the card's heading
+    // has the focus.
+    let card = item
+        .card()
+        .map_or(ConnectPart::Settings, crate::commands::connect_part);
+    let scroll = match page.head_y(part) {
+        Some(y) => middle(y, 1),
+        None => below_top(page.head_y(card)?),
+    };
+    Some((scroll, heading(card)))
+}
+
+/// Whether `stop` is what the focus goes to for an item. Where the page has several, the
+/// first is taken: the button that trusts the certificate before the one that shows it,
+/// the first device's.
+fn is_control_of(stop: ConnectStop, item: SettingsItem) -> bool {
+    use ConnectStop as S;
+    match item {
+        SettingsItem::ProxyPort => stop == S::Port,
+        SettingsItem::SystemProxy => stop == S::SystemProxy,
+        SettingsItem::Certificate => matches!(stop, S::Trust | S::ShowFile),
+        SettingsItem::Agents => stop == S::Agents,
+        SettingsItem::AgentsPort => stop == S::AgentsPort,
+        SettingsItem::AgentsAddress => stop == S::CopyUrl,
+        SettingsItem::AgentsCommand => stop == S::CopyCommand,
+        SettingsItem::AndroidProxy => matches!(stop, S::AndroidProxy(_)),
+        SettingsItem::AndroidCertificate => matches!(stop, S::AndroidPush(_)),
+        SettingsItem::AndroidSnippet => stop == S::AndroidSnippet,
+        SettingsItem::IosCertificate => matches!(stop, S::IosInstall(_)),
+        SettingsItem::IosDevice => false,
+        SettingsItem::AllowLan => stop == S::AllowLan,
+        SettingsItem::IgnoreCertErrors => stop == S::IgnoreCertErrors,
+        SettingsItem::TraceLines => stop == S::TraceLines,
+        SettingsItem::MaxFlows => stop == S::MaxFlows,
+        SettingsItem::Skip => stop == S::SkipField,
+        SettingsItem::Theme => stop == S::Theme,
+        SettingsItem::AutoCheck => stop == S::AutoCheck,
+        SettingsItem::CheckNow => stop == S::CheckNow,
+        SettingsItem::UpdateServer => stop == S::Endpoint,
+        SettingsItem::InstallCli => stop == S::InstallCli,
     }
 }
 
@@ -1225,10 +1299,10 @@ pub fn draw(f: &mut Frame, area: Rect, model: &mut Model, theme: &Theme) {
     c.viewport = view.height;
     c.content = page.y();
 
-    // A part brought into view stays at the top while the cards above it grow.
+    // A part brought into view stays where it was put while the cards above it grow.
     if let Some(part) = c.anchor {
-        match page.head_y(part) {
-            Some(top) if model.focus == anchor_focus(part) => c.scroll = top.saturating_sub(1),
+        match landing(&page, part, c.viewport) {
+            Some((scroll, focus)) if model.focus == focus => c.scroll = scroll,
             _ => c.anchor = None,
         }
     }

@@ -10,12 +10,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, App, ElementId, MouseButton, Role, SharedString, StyleRefinement, Toggled,
-    Window,
+    div, prelude::*, px, App, ElementId, FocusHandle, MouseButton, Role, SharedString,
+    StyleRefinement, Toggled, Window,
 };
 use gpui_component::StyledExt as _;
 
-use super::{focus_ring, reveal::stop_if, tooltip::tooltip};
+use super::{focus_ring, reveal::stop_on, tooltip::tooltip};
 use crate::theme::ActiveTokens as _;
 
 type OnChange = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
@@ -27,6 +27,7 @@ pub struct Switch {
     label: SharedString,
     disabled: bool,
     on_change: OnChange,
+    focus: Option<FocusHandle>,
     style: StyleRefinement,
 }
 
@@ -45,7 +46,16 @@ pub fn switch(
         label: label.into(),
         disabled,
         on_change: Rc::new(on_change),
+        focus: None,
         style: StyleRefinement::default(),
+    }
+}
+
+impl Switch {
+    /// The focus it takes, for an owner that focuses it itself.
+    pub fn focus(mut self, focus: Option<&FocusHandle>) -> Self {
+        self.focus = focus.cloned();
+        self
     }
 }
 
@@ -97,6 +107,6 @@ impl RenderOnce for Switch {
             .tooltip(tooltip(self.label))
             .refine_style(&self.style)
             .child(div().size(px(12.)).rounded_full().bg(t.on_signal));
-        stop_if(enabled, switch)
+        stop_on(enabled, self.focus.as_ref(), switch)
     }
 }

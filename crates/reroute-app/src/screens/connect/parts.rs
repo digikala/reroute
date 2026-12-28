@@ -17,7 +17,7 @@ use crate::assets;
 use crate::model::ui::Ui;
 use crate::theme::{ActiveTokens as _, Tokens};
 use crate::widgets::focus_ring;
-use crate::widgets::reveal::{stop, stop_if, Reveal};
+use crate::widgets::reveal::{stop_on, Reveal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CardVariant {
@@ -35,6 +35,18 @@ pub fn card_button(
     id: impl Into<ElementId>,
     variant: CardVariant,
     disabled: bool,
+    t: &Tokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Reveal<Stateful<Div>> {
+    card_button_on(id, variant, disabled, None, t, on_click)
+}
+
+/// `card_button` with the focus it takes, for an owner that focuses it itself.
+pub fn card_button_on(
+    id: impl Into<ElementId>,
+    variant: CardVariant,
+    disabled: bool,
+    focus: Option<&FocusHandle>,
     t: &Tokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Reveal<Stateful<Div>> {
@@ -77,7 +89,7 @@ pub fn card_button(
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(on_click)
         });
-    stop_if(enabled, button)
+    stop_on(enabled, focus, button)
 }
 
 /// Where a card was laid out last, so the screen can scroll it into view.
@@ -177,6 +189,7 @@ pub struct Rich {
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     mono: Vec<Range<usize>>,
     links: Vec<(Range<usize>, OnLink)>,
+    focus: Option<FocusHandle>,
 }
 
 /// `id` is needed only when the paragraph holds a link.
@@ -187,10 +200,17 @@ pub fn rich(id: impl Into<ElementId>) -> Rich {
         highlights: Vec::new(),
         mono: Vec::new(),
         links: Vec::new(),
+        focus: None,
     }
 }
 
 impl Rich {
+    /// The focus its link takes, for an owner that focuses it itself.
+    pub fn focus(mut self, focus: Option<&FocusHandle>) -> Self {
+        self.focus = focus.cloned();
+        self
+    }
+
     pub fn text(mut self, text: &str) -> Self {
         self.text.push_str(text);
         self
@@ -262,7 +282,9 @@ impl RenderOnce for Rich {
         // The paragraph takes that focus; a mouse click goes to the link's own range.
         let by_key = actions[0].clone();
         let ring = focus_ring(cx.tokens());
-        stop(
+        stop_on(
+            true,
+            self.focus.as_ref(),
             div()
                 .id(self.id)
                 .focus_visible(move |s| s.shadow(ring))

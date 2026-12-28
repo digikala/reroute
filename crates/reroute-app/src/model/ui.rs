@@ -24,6 +24,7 @@ use reroute_logic::filters::{
     EMPTY_SCOPE,
 };
 use reroute_logic::pins::PinnedSort;
+use reroute_logic::settings_search::SettingsItem;
 
 /// The one modal left: every tool is a view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +70,8 @@ pub enum ConnectPart {
     Agents,
     Settings,
     Skip,
+    /// One thing on the page, as the command bar finds it.
+    Item(SettingsItem),
 }
 
 /// A rule that is not saved yet, handed to its tool's screen to be edited: what a flow
@@ -407,14 +410,21 @@ impl Ui {
 
     /// Opens Connect, scrolled to one of its parts when given.
     pub fn open_connect(&mut self, part: Option<ConnectPart>, cx: &mut Context<Self>) {
-        self.leaving(cx, move |ui, cx| {
+        let act = move |ui: &mut Ui, cx: &mut Context<Ui>| {
             ui.view = View::Connect;
             ui.connect_focus = ConnectFocus {
                 part,
                 seq: ui.connect_focus.seq + 1,
             };
             cx.notify();
-        });
+        };
+        // From one item of the page to another, nothing is left: unsaved settings stay as
+        // they are.
+        if self.view == View::Connect && matches!(part, Some(ConnectPart::Item(_))) {
+            act(self, cx);
+        } else {
+            self.leaving(cx, act);
+        }
     }
 
     /// Opens Scripting with the Store panel shown, at one of its keys when given.

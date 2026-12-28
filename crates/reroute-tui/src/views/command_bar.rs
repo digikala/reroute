@@ -37,6 +37,7 @@ use reroute_logic::command::{
     complete_word, matching_verbs, next_step, parse_command, stored_pattern, with_slot_value,
     Command, Parsed, SlotKind, Verb, VerbInfo, VERBS,
 };
+use reroute_logic::settings_search::{matching_settings, SettingsItem};
 use reroute_logic::suggest::{
     count_matching, suggest_keys, suggest_urls, KeySuggestion, UrlSuggestion, DEFAULT_LIMIT,
 };
@@ -49,6 +50,7 @@ use crate::commands::{self, FlowVerb};
 use crate::commands::QUIT_LABEL;
 use crate::model::command::Bar;
 use crate::model::frame::Target;
+use crate::model::ui::ConnectPart;
 use crate::model::{Focus, Model};
 use crate::theme::Theme;
 use crate::widgets::kbd::kbd;
@@ -91,6 +93,8 @@ pub enum Row {
     },
     /// A verb: Tab starts it, Enter runs it when it needs nothing more.
     Verb(VerbInfo),
+    /// Something on the Connect and Settings page, found by a word: goes to it.
+    Setting(SettingsItem),
     /// What Enter does with input that is no verb: jump to a flow, or find the text.
     /// `None` is a terminal line (`quit`, `install cli`).
     Enter {
@@ -321,12 +325,14 @@ pub fn shape(model: &mut Model) -> Shape {
             Some(verb) => VERBS.iter().filter(|v| v.verb == verb).copied().collect(),
             None => matching_verbs(&bar.input),
         };
-        if !verbs.is_empty() {
+        let terminal = commands::terminal_line(&bar.input);
+        let found = !verbs.is_empty();
+        if found {
             sections.push(Section {
                 caption: Some("VERBS".into()),
                 rows: verbs.into_iter().map(Row::Verb).collect(),
             });
-        } else if let Some(line) = commands::terminal_line(&bar.input) {
+        } else if let Some(line) = terminal {
             sections.push(Section {
                 caption: None,
                 rows: vec![Row::Enter {
@@ -334,7 +340,20 @@ pub fn shape(model: &mut Model) -> Shape {
                     command: None,
                 }],
             });
-        } else {
+        }
+        // The page's items before the search, so that Enter on `proxy` goes to the
+        // setting. A number is a flow's.
+        let number = matches!(parsed.command, Some(Command::Jump { .. }));
+        if terminal.is_none() && !number {
+            let settings = matching_settings(&bar.input);
+            if !settings.is_empty() {
+                sections.push(Section {
+                    caption: Some("SETTINGS".into()),
+                    rows: settings.into_iter().map(Row::Setting).collect(),
+                });
+            }
+        }
+        if !found && terminal.is_none() {
             match &parsed.command {
                 Some(command @ Command::Jump { id }) => sections.push(Section {
                     caption: None,
@@ -461,6 +480,11 @@ fn run(model: &mut Model, command: Command, method: Option<String>) {
     commands::run_command(model, command, method);
 }
 
+fn go_to_setting(model: &mut Model, item: SettingsItem) {
+    close(model);
+    model.dirty |= model.ui.open_connect(Some(ConnectPart::Item(item)));
+}
+
 fn on_flow(model: &mut Model, verb: FlowVerb) {
     let flow = focused_flow(model);
     close(model);
@@ -522,6 +546,7 @@ fn accept(model: &mut Model, row: Row) {
     match row {
         Row::Flow { verb, .. } => on_flow(model, verb),
         Row::Verb(info) => change(model, &format!("{} ", info.verb.name()), 0),
+        Row::Setting(item) => go_to_setting(model, item),
         Row::Enter { command, .. } => match command {
             Some(command) => run(model, command, shape.method),
             None => {
@@ -579,6 +604,10 @@ pub fn enter(model: &mut Model) {
     let shape = shape(model);
     let row = shape.active.map(|at| shape.rows[at].clone());
     if !shape.tagged {
+        // Highlighted under a verb typed in full, it is what Enter means.
+        if let Some(Row::Setting(item)) = row {
+            return go_to_setting(model, item);
+        }
         // A verb typed in full that is a whole command by itself runs: `diff` opens Diff.
         // Tab is how to go on to its slots.
         if shape.parsed.verb.is_some() {
@@ -905,6 +934,15 @@ fn row_line(model: &Model, row: &Row, active: bool, w: usize, theme: &Theme) -> 
                     sw.saturating_sub(1),
                     if on { theme.signal_text() } else { faint },
                 ),
+            ])
+        }
+        Row::Setting(item) => {
+            let place = item.place();
+            let pw = width(place).min(w);
+            cells(vec![
+                (item.title(), w.saturating_sub(pw + 1), theme.text()),
+                gap(),
+                (place.to_string(), pw, faint),
             ])
         }
         Row::Enter { text, .. } => {

@@ -19,6 +19,7 @@ pub mod pins;
 pub mod platform;
 pub mod redirect_parts;
 pub mod script_completion;
+pub mod settings_search;
 pub mod store_parts;
 pub mod suggest;
 pub mod theme;
