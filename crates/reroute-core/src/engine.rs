@@ -5,6 +5,7 @@ use crate::devices::DeviceAccess;
 use crate::expose::{self, ExposeHandle};
 use crate::forward::{self, ForwardHandle};
 use crate::kv::KvStore;
+use crate::limits;
 use crate::network::{self, Network};
 use crate::pipeline::Pipeline;
 use crate::rules::{ExposedPort, Rules};
@@ -112,6 +113,7 @@ impl Engine {
     ) -> Result<Arc<Self>, EngineError> {
         // Several TLS stacks share this process; make the provider choice explicit once.
         let _ = hudsucker::rustls::crypto::aws_lc_rs::default_provider().install_default();
+        limits::raise_open_files();
 
         let ca = CertificateAuthority::load_or_create(&data_dir.join("ca"))?;
         let store = Arc::new(FlowStore::new(settings.max_flows));

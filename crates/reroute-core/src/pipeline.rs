@@ -11,6 +11,7 @@ use crate::flow::{
     decode_content, CapturedBody, Flow, FlowSource, FlowState, FlowSummary, FlowTag, Header,
 };
 use crate::kv::KvStore;
+use crate::limits;
 use crate::rules::path_target::{self, parse_host_spec};
 use crate::rules::redirect::Target;
 use crate::rules::{mock, redirect, CompiledRules, ExposedPort, Route, Rules, ScriptRule};
@@ -590,7 +591,10 @@ impl Pipeline {
                 let response = match client.request(upstream_request).await {
                     Ok(response) => response,
                     Err(err) => {
-                        let message = describe_upstream_error(&target, &error_chain(&err));
+                        // Asked right away: the next connection to close hides the reason.
+                        let out_of_files = limits::out_of_files();
+                        let message =
+                            describe_upstream_error(&target, &error_chain(&err), out_of_files);
                         return self.fail(flow_id, started, StatusCode::BAD_GATEWAY, message);
                     }
                 };
@@ -1556,10 +1560,15 @@ fn version_name(version: Version) -> &'static str {
     }
 }
 
-/// Turns a failed upstream request into a message a person can act on.
-fn describe_upstream_error(target: &Target, chain: &str) -> String {
+/// Turns a failed upstream request into a message a person can act on. `out_of_files` is
+/// whether the process had no file left to open: a name lookup then fails as if the host
+/// did not exist.
+fn describe_upstream_error(target: &Target, chain: &str, out_of_files: bool) -> String {
     let lower = chain.to_ascii_lowercase();
-    if lower.contains("dns error") || lower.contains("failed to lookup address") {
+    let lookup_failed = lower.contains("dns error") || lower.contains("failed to lookup address");
+    if lower.contains("too many open files") || (lookup_failed && out_of_files) {
+        format!("Too many open connections: Reroute could not open another one to {}. Try again in a moment, or send less traffic through the proxy.", target.authority())
+    } else if lookup_failed {
         // By far the usual cause is a misspelt host in a rule, so say that first.
         format!("Server not found: \"{}\" does not resolve to an address. Check the host name for typos (or your VPN, for internal hosts).", target.host)
     } else {
@@ -1686,7 +1695,7 @@ mod tests {
             path: "/".into(),
             query: None,
         };
-        let message = describe_upstream_error(&target, "client error (Connect): dns error: failed to lookup address information: nodename nor servname provided, or not known");
+        let message = describe_upstream_error(&target, "client error (Connect): dns error: failed to lookup address information: nodename nor servname provided, or not known", false);
         assert!(
             message.starts_with("Server not found: \"api.exmaple.com\" does not resolve"),
             "{message}"
@@ -1696,11 +1705,47 @@ mod tests {
         let refused = describe_upstream_error(
             &target,
             "client error (Connect): tcp connect error: Connection refused (os error 61)",
+            false,
         );
         assert!(
             refused.starts_with("Could not reach api.exmaple.com: client error"),
             "{refused}"
         );
+    }
+
+    #[test]
+    fn running_out_of_files_is_not_blamed_on_the_host() {
+        let target = Target {
+            scheme: "https".into(),
+            host: "api.example.com".into(),
+            port: Some(443),
+            path: "/".into(),
+            query: None,
+        };
+        // The lookup says the host is missing; that there was no file left says otherwise.
+        let lookup = describe_upstream_error(&target, "client error (Connect): dns error: failed to lookup address information: nodename nor servname provided, or not known", true);
+        // The lookup worked and the connection itself had no file left.
+        let connect = describe_upstream_error(
+            &target,
+            "client error (Connect): tcp open error: Too many open files (os error 24)",
+            false,
+        );
+        for message in [lookup, connect] {
+            assert!(
+                message.starts_with("Too many open connections"),
+                "{message}"
+            );
+            assert!(message.contains("api.example.com"), "{message}");
+            assert!(!message.contains("typos"), "{message}");
+        }
+
+        // Any other failure keeps its own reason.
+        let refused = describe_upstream_error(
+            &target,
+            "client error (Connect): tcp connect error: Connection refused (os error 61)",
+            true,
+        );
+        assert!(refused.contains("Connection refused"), "{refused}");
     }
 
     // ---- exposed ports limited to paired devices. A phone's address cannot be

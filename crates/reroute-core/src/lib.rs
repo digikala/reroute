@@ -20,6 +20,7 @@ mod expose;
 pub mod flow;
 mod forward;
 pub mod kv;
+mod limits;
 pub mod network;
 pub mod pipeline;
 pub mod rules;
