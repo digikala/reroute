@@ -1,8 +1,8 @@
 //! `Sources` of `src/components/Sources.tsx`, with `useSourcesTree` of
 //! `src/store/derived.ts`: the left column. All flows, Trace, the pinned hosts (sorted
 //! by the chosen order, or arranged by dragging), the apps on this machine, the devices
-//! and the hosts, each a scope of the flow table; a menu on every host (pin, copy, skip,
-//! clear) and a field that filters the hosts.
+//! and the hosts, each a scope of the flow table; a menu on every host (pin, copy,
+//! record, skip, clear), app and device (record, clear) and a field that filters the hosts.
 //!
 //! The rows are drawn in gpui's `list`: one list of rows, section captions and the
 //! "no host" line, each kept by its own key so that the list keeps its place when rows
@@ -26,7 +26,7 @@ use crate::bridge;
 use crate::model::app::AppModel;
 use crate::model::devices::Devices;
 use crate::model::flows::Flows;
-use crate::model::ui::{Ui, View};
+use crate::model::ui::{ConnectPart, Ui, View};
 use crate::theme::{ActiveTokens as _, Tokens};
 use crate::views::context_menu::{ContextMenu, MenuEntry, MenuItem};
 use crate::widgets::reveal::stop;
@@ -36,6 +36,9 @@ use crate::widgets::{focus_ring, icon};
 use reroute_logic::filters::{Scope, EMPTY_SCOPE};
 use reroute_logic::pins::{locale_compare, move_pinned, order_pinned, PinnedSort};
 use reroute_logic::platform::THIS_MACHINE;
+use reroute_logic::recording::{
+    change_recording, record_choices, Named, RecordChange, EDIT_RECORDING,
+};
 
 const PINNED_SORT_LABELS: [(PinnedSort, &str); 4] = [
     (PinnedSort::Name, "Sort by name"),
@@ -151,6 +154,14 @@ enum Opens {
     Trace,
 }
 
+/// What a row's right-click menu is about.
+#[derive(Clone)]
+enum MenuOf {
+    Host(String),
+    /// An app or a device.
+    Client(String),
+}
+
 #[derive(Clone)]
 struct RowItem {
     label: SharedString,
@@ -164,8 +175,10 @@ struct RowItem {
     /// Set on a row that has hosts under it: whether they are shown, and the key that
     /// folds them.
     expanded: Option<(bool, String)>,
-    /// The host whose menu a right-click opens.
-    menu_host: Option<String>,
+    /// Set on a row that has a menu.
+    menu: Option<MenuOf>,
+    /// Never recorded, by the settings: what is listed is from before.
+    left_out: bool,
     /// A pinned host that can be dragged to another place.
     drag_host: Option<String>,
     dragging: bool,
@@ -268,6 +281,7 @@ impl Sources {
         let filter = cx.new(|cx| input_state("Filter hosts", window, cx));
         let _subscriptions = vec![
             cx.observe(&flows, |_, _, cx| cx.notify()),
+            cx.observe(&app, |_, _, cx| cx.notify()),
             cx.observe_in(&ui, window, |this, ui, window, cx| {
                 let ui = ui.read(cx);
                 this.set_mounted(ui.view == View::Capture && ui.sources_visible, window, cx);
@@ -373,7 +387,7 @@ impl Sources {
         let ui = self.ui.clone();
         let app = self.app.clone();
         let flows = self.flows.clone();
-        let items = vec![
+        let mut items: Vec<MenuItem> = vec![
             MenuEntry::new(if pinned { "Unpin" } else { "Pin" }, {
                 let (ui, host) = (ui.clone(), host.clone());
                 move |_, cx| ui.update(cx, |ui, cx| ui.toggle_pinned(&host, cx))
@@ -384,6 +398,10 @@ impl Sources {
                 move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(host.clone()))
             })
             .into(),
+            MenuItem::Separator,
+        ];
+        items.extend(self.record_entries(&host, Named::Host, cx));
+        items.extend([
             MenuItem::Separator,
             MenuEntry::new("Skip this host", {
                 let host = host.clone();
@@ -402,8 +420,72 @@ impl Sources {
             })
             .danger()
             .into(),
-        ];
+        ]);
         self.open_menu(position, items, window, cx);
+    }
+
+    /// The menu of an app or a device: whether it is recorded, and its flows cleared.
+    fn client_menu(
+        &mut self,
+        client: String,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let named = if is_device(&client) {
+            Named::Device
+        } else {
+            Named::App
+        };
+        let flows = self.flows.clone();
+        let mut items = self.record_entries(&client, named, cx);
+        items.extend([
+            MenuItem::Separator,
+            MenuEntry::new(
+                format!("Clear flows of this {}", named.word()),
+                move |_, cx| {
+                    let ids: Vec<u64> = flows
+                        .read(cx)
+                        .by_id
+                        .values()
+                        .filter(|flow| flow.client == client)
+                        .map(|flow| flow.id)
+                        .collect();
+                    bridge::host(cx).clear_flows(Some(ids));
+                },
+            )
+            .danger()
+            .into(),
+        ]);
+        self.open_menu(position, items, window, cx);
+    }
+
+    /// Whether `name` is recorded, and the way to the lists in the settings.
+    fn record_entries(&self, name: &str, named: Named, cx: &App) -> Vec<MenuItem> {
+        let mut items: Vec<MenuItem> = Vec::new();
+        if let Some(settings) = &self.app.read(cx).settings {
+            items.extend(
+                record_choices(settings, name, named)
+                    .into_iter()
+                    .map(|choice| {
+                        let (app, ui) = (self.app.clone(), self.ui.clone());
+                        let name = name.to_string();
+                        MenuEntry::new(choice.label, move |_, cx| {
+                            record(&name, choice.change, &app, &ui, cx)
+                        })
+                        .checked(choice.checked)
+                        .into()
+                    }),
+            );
+        }
+        let ui = self.ui.clone();
+        items.push(
+            MenuEntry::new(EDIT_RECORDING, move |_, cx| {
+                ui.update(cx, |ui, cx| ui.open_connect(Some(ConnectPart::Record), cx))
+            })
+            .into(),
+        );
+        items
     }
 
     fn open_sort_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -644,6 +726,18 @@ impl Sources {
                 .then_some(Edge::Bottom)
         };
 
+        let recording = self
+            .app
+            .read(cx)
+            .settings
+            .as_ref()
+            .filter(|settings| !settings.record_never.is_empty())
+            .map(|settings| settings.record_filter());
+        let left_out = |name: &str| {
+            recording
+                .as_ref()
+                .is_some_and(|filter| filter.leaves_out(name))
+        };
         let row = |label: &str, count: Option<usize>, active: bool, opens: Opens| RowItem {
             label: label.to_string().into(),
             detail: None,
@@ -652,7 +746,8 @@ impl Sources {
             opens,
             nested: false,
             expanded: None,
-            menu_host: None,
+            menu: None,
+            left_out: left_out(label),
             drag_host: None,
             dragging: false,
             drop_edge: None,
@@ -710,7 +805,7 @@ impl Sources {
                     items.push((
                         format!("pinned:{}", h.host),
                         Item::Row(RowItem {
-                            menu_host: Some(h.host.clone()),
+                            menu: Some(MenuOf::Host(h.host.clone())),
                             drag_host: Some(h.host.clone()),
                             dragging: drag.as_ref().is_some_and(|(host, _)| *host == h.host),
                             drop_edge: drop_edge(position),
@@ -750,6 +845,7 @@ impl Sources {
                 items.push((
                     format!("client:{}", c.client),
                     Item::Row(RowItem {
+                        menu: Some(MenuOf::Client(c.client.clone())),
                         detail: device_names.get(&c.client).map(|name| name.clone().into()),
                         expanded: Some((open, format!("client:{}", c.client))),
                         ..row(&c.client, Some(c.count), is_active(&own), Opens::Scope(own))
@@ -766,7 +862,7 @@ impl Sources {
                             format!("client:{}:{}", c.client, h.host),
                             Item::Row(RowItem {
                                 nested: true,
-                                menu_host: Some(h.host.clone()),
+                                menu: Some(MenuOf::Host(h.host.clone())),
                                 ..row(
                                     &h.host,
                                     Some(h.count),
@@ -812,7 +908,7 @@ impl Sources {
                 items.push((
                     format!("host:{}", h.host),
                     Item::Row(RowItem {
-                        menu_host: Some(h.host.clone()),
+                        menu: Some(MenuOf::Host(h.host.clone())),
                         ..row(&h.host, Some(h.count), active, Opens::Scope(own))
                     }),
                 ));
@@ -867,6 +963,24 @@ fn skip_host(host: &str, app: &Entity<AppModel>, ui: &Entity<Ui>, cx: &mut App) 
     .detach();
 }
 
+/// Records an app, device or host from now on or no longer, saved with the settings.
+fn record(name: &str, change: RecordChange, app: &Entity<AppModel>, ui: &Entity<Ui>, cx: &mut App) {
+    let Some(settings) = app.read(cx).settings.clone() else {
+        return;
+    };
+    let (next, said) = change_recording(&settings, name, change);
+    let saved = app.update(cx, |app, cx| app.save_settings(next.clone(), cx));
+    let (app, ui) = (app.clone(), ui.clone());
+    cx.spawn(async move |cx| {
+        saved.await;
+        // A save that failed has said so itself.
+        if app.read_with(cx, |app, _| app.settings.as_ref() == Some(&next)) {
+            ui.update(cx, |ui, cx| ui.show_toast(said, cx));
+        }
+    })
+    .detach();
+}
+
 /// The group a row's chevron and a section's caption light up with.
 const TOGGLE_GROUP: &str = "sources-toggle";
 const SECTION_GROUP: &str = "sources-section";
@@ -890,6 +1004,11 @@ fn render_row(key: &str, row: &RowItem, rcx: &RowContext, t: &Tokens) -> AnyElem
     let title: SharedString = match &row.detail {
         Some(detail) => format!("{} · {detail}", row.label).into(),
         None => row.label.clone(),
+    };
+    let title: SharedString = if row.left_out {
+        format!("{title} · not recorded").into()
+    } else {
+        title
     };
     // `min-w-0 flex-1 truncate`: the label and, quieter, the detail.
     let label = {
@@ -1009,7 +1128,7 @@ fn render_row(key: &str, row: &RowItem, rcx: &RowContext, t: &Tokens) -> AnyElem
             })
     });
 
-    let menu_host = row.menu_host.clone();
+    let menu = row.menu.clone();
     let drag_host = row.drag_host.clone();
     // `mx-1.5`: a list item spans the list, so the margin is the padding of a wrapper.
     let row = div()
@@ -1028,16 +1147,18 @@ fn render_row(key: &str, row: &RowItem, rcx: &RowContext, t: &Tokens) -> AnyElem
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.fg)
             } else {
-                this.text_color(t.muted).hover(|s| s.bg(t.hover))
+                this.text_color(if row.left_out { t.faint } else { t.muted })
+                    .hover(|s| s.bg(t.hover))
             }
         })
         .when(row.dragging, |this| this.opacity(0.5))
-        .when_some(menu_host, |this, host| {
+        .when_some(menu, |this, menu| {
             let sources = rcx.this.clone();
             this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                let host = host.clone();
-                let _ = sources.update(cx, |this, cx| {
-                    this.host_menu(host, event.position, window, cx)
+                let menu = menu.clone();
+                let _ = sources.update(cx, |this, cx| match menu {
+                    MenuOf::Host(host) => this.host_menu(host, event.position, window, cx),
+                    MenuOf::Client(client) => this.client_menu(client, event.position, window, cx),
                 });
             })
         })
@@ -1397,5 +1518,172 @@ mod tests {
         assert_eq!(without_port("api.test"), "api.test");
         assert_eq!(without_port("api.test:"), "api.test:");
         assert_eq!(without_port("api.test:x1"), "api.test:x1");
+    }
+
+    // ------------------------------------------------ the menus, in a window
+
+    use gpui::{point, Modifiers, TestAppContext, VisualTestContext};
+    use reroute_logic::mock_traffic::{Mock, MockOptions};
+
+    struct Column {
+        sources: Entity<Sources>,
+        app: Entity<AppModel>,
+        ui: Entity<Ui>,
+    }
+
+    /// The column alone in a window, with two apps and a device.
+    fn column(cx: &mut TestAppContext) -> (Column, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::apply(
+                crate::theme::ThemeChoice::Theme(crate::theme::ThemeId::Dark),
+                cx,
+            );
+            let mock = Mock::new(
+                MockOptions {
+                    seed: 0,
+                    quiet: true,
+                    ..MockOptions::default()
+                },
+                1_700_000_000_000,
+            );
+            cx.set_global(bridge::test_host(std::sync::Arc::new(mock)));
+        });
+        let app = cx.new(|_| AppModel {
+            settings: Some(reroute_core::Settings::default()),
+            ..AppModel::default()
+        });
+        let flows = cx.new(|_| Flows::default());
+        flows.update(cx, |flows, _| {
+            flows.apply(vec![FlowEvent::Upsert {
+                flows: vec![
+                    flow(1, "curl", "a.test"),
+                    flow(2, "Safari", "b.test"),
+                    flow(3, "192.168.1.20", "b.test"),
+                ],
+            }])
+        });
+        let ui = cx.new(Ui::new);
+        let devices = cx.new(|_| Devices::default());
+        let (its_app, its_ui) = (app.clone(), ui.clone());
+        let (sources, cx) = cx.add_window_view(move |window, cx| {
+            Sources::new(its_app, flows, its_ui, devices, window, cx)
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_resize(gpui::size(px(240.), px(600.)));
+        cx.run_until_parked();
+        (Column { sources, app, ui }, cx)
+    }
+
+    /// The labels of the open menu, a separator as "-", the entry in effect with a "✓".
+    fn labels(column: &Column, cx: &mut VisualTestContext) -> Vec<String> {
+        column.sources.read_with(cx, |sources, cx| {
+            let Some((menu, _)) = &sources.menu else {
+                return Vec::new();
+            };
+            menu.read(cx).labels()
+        })
+    }
+
+    /// Right-clicks the row of `key`.
+    fn right_click(column: &Column, key: &str, cx: &mut VisualTestContext) {
+        let bounds = column.sources.read_with(cx, |sources, _| {
+            let at = sources.keys.iter().position(|k| k == key);
+            let at = at.unwrap_or_else(|| panic!("{key} is listed in {:?}", sources.keys));
+            sources.list.bounds_for_item(at).expect("the row is drawn")
+        });
+        let at = point(bounds.left() + px(40.), bounds.center().y);
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    fn choose(column: &Column, label: &str, cx: &mut VisualTestContext) {
+        let menu = column.sources.read_with(cx, |sources, _| {
+            sources.menu.as_ref().expect("a menu is open").0.clone()
+        });
+        let select = menu
+            .read_with(cx, |menu, _| menu.action(label))
+            .unwrap_or_else(|| panic!("the menu offers {label}"));
+        // A click on an entry closes the menu, then does what it says.
+        cx.simulate_keystrokes("escape");
+        assert!(column
+            .sources
+            .read_with(cx, |sources, _| sources.menu.is_none()));
+        cx.update(|window, cx| select(window, cx));
+        cx.run_until_parked();
+    }
+
+    fn toast(column: &Column, cx: &mut VisualTestContext) -> Option<String> {
+        column
+            .ui
+            .read_with(cx, |ui, _| ui.toast.as_ref().map(|said| said.to_string()))
+    }
+
+    fn lists(column: &Column, cx: &mut VisualTestContext) -> (Vec<String>, Vec<String>) {
+        column.app.read_with(cx, |app, _| {
+            let settings = app.settings.as_ref().expect("the settings are loaded");
+            (settings.record_only.clone(), settings.record_never.clone())
+        })
+    }
+
+    #[gpui::test]
+    fn the_menu_of_an_app_or_device_chooses_whether_it_is_recorded(cx: &mut TestAppContext) {
+        let (column, cx) = column(cx);
+        right_click(&column, "client:curl", cx);
+        assert_eq!(
+            labels(&column, cx),
+            [
+                "Record only this app",
+                "Don't record this app",
+                EDIT_RECORDING,
+                "-",
+                "Clear flows of this app"
+            ]
+        );
+        choose(&column, "Record only this app", cx);
+        assert_eq!(lists(&column, cx), (vec!["curl".to_string()], vec![]));
+        assert_eq!(
+            toast(&column, cx).as_deref(),
+            Some("Only curl is recorded from now on")
+        );
+
+        // The next ones join it, a device by its address.
+        right_click(&column, "client:192.168.1.20", cx);
+        assert_eq!(labels(&column, cx)[0], "Also record this device");
+        choose(&column, "Also record this device", cx);
+        assert_eq!(lists(&column, cx).0, ["curl", "192.168.1.20"]);
+
+        // What is picked has the tick, and choosing it again takes it back.
+        right_click(&column, "client:curl", cx);
+        assert_eq!(labels(&column, cx)[0], "✓ Record this app");
+        choose(&column, "Record this app", cx);
+        assert_eq!(lists(&column, cx).0, ["192.168.1.20"]);
+    }
+
+    #[gpui::test]
+    fn a_host_left_out_can_be_taken_back(cx: &mut TestAppContext) {
+        let (column, cx) = column(cx);
+        right_click(&column, "host:b.test", cx);
+        choose(&column, "Don't record this host", cx);
+        assert_eq!(lists(&column, cx), (vec![], vec!["b.test".to_string()]));
+        assert_eq!(
+            toast(&column, cx).as_deref(),
+            Some("b.test is not recorded from now on")
+        );
+        right_click(&column, "host:b.test", cx);
+        choose(&column, "Record this host again", cx);
+        assert_eq!(lists(&column, cx), (vec![], vec![]));
+    }
+
+    #[gpui::test]
+    fn the_menu_opens_the_lists_in_the_settings(cx: &mut TestAppContext) {
+        let (column, cx) = column(cx);
+        right_click(&column, "client:Safari", cx);
+        choose(&column, EDIT_RECORDING, cx);
+        column.ui.read_with(cx, |ui, _| {
+            assert_eq!(ui.view, View::Connect);
+            assert_eq!(ui.connect_focus.part, Some(ConnectPart::Record));
+        });
     }
 }

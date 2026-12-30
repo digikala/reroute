@@ -538,10 +538,12 @@ impl Host {
         self.spawn_fallible(
             async move {
                 let accept = settings.accept_trace_lines;
+                let recording = settings.record_filter();
                 let status = core.save_settings(settings).await?;
                 // Only once the engine took them, as the mock's own state followed its save.
                 if let Some(mock) = &mock {
                     mock.set_accept_trace_lines(accept);
+                    mock.set_recording(recording);
                 }
                 Ok(with_mock_proxy(status, &mock))
             },

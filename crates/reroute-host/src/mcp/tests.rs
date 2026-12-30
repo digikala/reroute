@@ -346,6 +346,8 @@ async fn trace_lines_can_be_read_alone_and_among_the_flows_around_them() {
         (Some(2), Some(2), Some(failure))
     );
     assert_eq!(status["acceptTraceLines"], true);
+    assert_eq!(status["recordOnly"], serde_json::json!([]));
+    assert_eq!(status["recordNever"], serde_json::json!([]));
     assert_eq!(
         status["traceUrl"],
         format!("http://127.0.0.1:{}/trace", status["port"])

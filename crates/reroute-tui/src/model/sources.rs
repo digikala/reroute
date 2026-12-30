@@ -11,9 +11,11 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use reroute_core::Settings;
 use reroute_logic::filters::{Scope, EMPTY_SCOPE};
 use reroute_logic::pins::{locale_compare, move_pinned, order_pinned, PinnedSort};
 use reroute_logic::platform::THIS_MACHINE;
+use reroute_logic::recording::RecordChange;
 
 use super::devices::Devices;
 use super::flows::Flows;
@@ -118,6 +120,14 @@ pub enum Opens {
     Trace,
 }
 
+/// What a row's right-click menu is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuOf {
+    Host(String),
+    /// An app or a device.
+    Client(String),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowItem {
     pub label: String,
@@ -131,8 +141,10 @@ pub struct RowItem {
     /// Set on a row that has hosts under it: whether they are shown, and the key that
     /// folds them.
     pub expanded: Option<(bool, String)>,
-    /// The host whose menu a right-click opens.
-    pub menu_host: Option<String>,
+    /// Set on a row that has a menu.
+    pub menu: Option<MenuOf>,
+    /// Never recorded, by the settings: what is listed is from before.
+    pub left_out: bool,
     /// A pinned host that can be dragged to another place.
     pub drag_host: Option<String>,
     /// Being dragged: drawn where it would land, quieter.
@@ -211,6 +223,11 @@ pub enum SourcesCommand {
     CopyHost(String),
     Skip(String),
     ClearHost(String),
+    /// An app, device or host recorded from now on, or no longer.
+    Record(String, RecordChange),
+    /// The lists of what is recorded, in the settings.
+    EditRecording,
+    ClearClient(String),
     Sort(PinnedSort),
 }
 
@@ -250,6 +267,9 @@ pub struct SourcesState {
     /// Hosts skipped from the menu whose save has not answered yet: the message follows
     /// the save, whatever it answered.
     pub skipping: Vec<String>,
+    /// A choice of what is recorded whose save has not answered yet: the settings it
+    /// makes, and what to say once they are in effect.
+    pub recording: Option<(Settings, String)>,
 }
 
 impl Default for SourcesState {
@@ -266,6 +286,7 @@ impl Default for SourcesState {
             press: None,
             mounted: true,
             skipping: Vec::new(),
+            recording: None,
         }
     }
 }
@@ -308,7 +329,13 @@ impl SourcesState {
     }
 
     /// The rows of the column (`useSourcesTree` and the JSX of Sources.tsx).
-    pub fn rows(&mut self, flows: &Flows, ui: &Ui, devices: &Devices) -> Rows {
+    pub fn rows(
+        &mut self,
+        flows: &Flows,
+        ui: &Ui,
+        devices: &Devices,
+        settings: Option<&Settings>,
+    ) -> Rows {
         if self.tree_version != Some(flows.version) {
             self.tree_version = Some(flows.version);
             self.tree = Rc::new(sources_tree(flows));
@@ -373,6 +400,14 @@ impl SourcesState {
             None => shown_pinned.clone(),
         };
 
+        let recording = settings
+            .filter(|settings| !settings.record_never.is_empty())
+            .map(|settings| settings.record_filter());
+        let left_out = |name: &str| {
+            recording
+                .as_ref()
+                .is_some_and(|filter| filter.leaves_out(name))
+        };
         let row = |label: &str, count: Option<usize>, active: bool, opens: Opens| RowItem {
             label: label.to_string(),
             detail: None,
@@ -381,7 +416,8 @@ impl SourcesState {
             opens,
             parent: None,
             expanded: None,
-            menu_host: None,
+            menu: None,
+            left_out: left_out(label),
             drag_host: None,
             dragging: false,
         };
@@ -438,7 +474,7 @@ impl SourcesState {
                     items.push((
                         format!("pinned:{}", h.host),
                         Item::Row(RowItem {
-                            menu_host: Some(h.host.clone()),
+                            menu: Some(MenuOf::Host(h.host.clone())),
                             drag_host: Some(h.host.clone()),
                             dragging: drag.as_ref().is_some_and(|(host, _)| *host == h.host),
                             // The same host is listed again under Hosts; one selection,
@@ -478,6 +514,7 @@ impl SourcesState {
                 items.push((
                     key.clone(),
                     Item::Row(RowItem {
+                        menu: Some(MenuOf::Client(c.client.clone())),
                         detail: device_names.get(&c.client).cloned(),
                         expanded: Some((open, key.clone())),
                         ..row(&c.client, Some(c.count), is_active(&own), Opens::Scope(own))
@@ -494,7 +531,7 @@ impl SourcesState {
                             format!("client:{}:{}", c.client, h.host),
                             Item::Row(RowItem {
                                 parent: Some(key.clone()),
-                                menu_host: Some(h.host.clone()),
+                                menu: Some(MenuOf::Host(h.host.clone())),
                                 ..row(
                                     &h.host,
                                     Some(h.count),
@@ -540,7 +577,7 @@ impl SourcesState {
                 items.push((
                     format!("host:{}", h.host),
                     Item::Row(RowItem {
-                        menu_host: Some(h.host.clone()),
+                        menu: Some(MenuOf::Host(h.host.clone())),
                         ..row(&h.host, Some(h.count), active, Opens::Scope(own))
                     }),
                 ));

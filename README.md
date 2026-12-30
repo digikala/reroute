@@ -89,11 +89,22 @@ Once installed, the app tells you about newer versions and downloads them itself
 The window has one frame: the top bar, the view, and the status bar. Tools open as screens in that frame (Mocks, Redirects, Scripting, Exposed ports, Diff, Trace, Connect), not as dialogs. Esc goes back to capture.
 
 - **Top bar**: the command field in the middle. On capture it is followed by the listening chip (click the IP to copy it, the port to copy `ip:port`), pause/resume and clear. The IP is the one a device on the same Wi-Fi or local network reaches; when the Mac is on more networks (a VPN beside the Wi-Fi), `+1` lists every address with its network, and a click copies one. On any other screen the field shows the open verb and what it is working on, and a `capture` link leads back.
-- **Live rules strip** (capture only): one chip per tool with rules switched on (`mock 3 on`, `expose :4000 :8888`); a click opens that tool's screen. An exposed port that failed to open, or opened with a warning, shows in the error or warning colour, with the reason as a tooltip. On the right, how many hosts are skipped, which opens the Skip setting.
-- **Sources** (left): All flows, Trace, then pinned hosts, apps on this Mac, devices and hosts. Right-click a host to pin it, copy it, skip it, or clear its flows.
+- **Live rules strip** (capture only): one chip per tool with rules switched on (`mock 3 on`, `expose :4000 :8888`); a click opens that tool's screen. An exposed port that failed to open, or opened with a warning, shows in the error or warning colour, with the reason as a tooltip. On the right, what is recorded (`recording everything`, `recording only 2`), which opens the Record setting, and how many hosts are skipped, which opens the Skip setting. The terminal version names what is recorded once it is not everything.
+- **Sources** (left): All flows, Trace, then pinned hosts, apps on this Mac, devices and hosts. Right-click an app, a device or a host to choose whether it is [recorded](#choosing-what-is-recorded) and to clear its flows; a host can also be pinned, copied and skipped.
 - **Flows** (middle): `#`, METHOD, CODE, HOST, PATH, RULE (a tag for each tool that touched the flow), TYPE, SIZE, TIME. The table has sorting, resizable columns and optional columns (client, start time, request size). Right-click for Copy URL, Copy as cURL, Copy response body, Mock this answer…, Redirect this host…, Change with a script…, and with two rows selected, Diff answers and Diff requests.
 - **Inspector** (right by default; `layout right`, `layout bottom`, `layout hidden`): the flow's header, a banner for each rule that touched it with a link to that rule, the actions `mock`, `redirect`, `script` and `diff with…`, and the tabs Summary, Request, Response, Cookies and Auth. JSON bodies can be read as a tree.
 - **Status bar**: counts of flows and trace lines, the **follow** toggle (keep the newest flow selected as traffic arrives), on the right the keys of the current screen, each a button that does what it says, and at the far right a blue **Update to x.y.z** button when a newer version is out.
+
+### Choosing what is recorded
+
+By default every request that goes through the proxy is listed. When that is too much, right-click an app, a device or a host in the sources:
+
+- **Record only this app** (device, host) starts a list of the ones to record; everything else is left out. **Also record this app** adds to it. A request is recorded when its app or its host is on the list.
+- **Don't record this app** (device, host) leaves it out and records the rest. This wins over the first list.
+
+Both lists are in the settings, under **Record: apps and hosts** (type `record` in the command bar), one name per line as the sources show it. `*` stands for any text, so `*.apple.com` covers every host of Apple.
+
+What is not recorded still goes through the proxy, and rules still apply to it. Flows captured before stay until you clear them.
 
 ### The command bar
 
@@ -541,7 +552,7 @@ What an agent can do:
 
 | Tool | |
 |---|---|
-| `get_status` | proxy address, capture on/off, number of flows and trace lines, id of the newest one, certificate path, where apps send trace lines (`traceUrl` for code on this Mac, `traceUrlViaProxy` for code whose traffic goes through the proxy) |
+| `get_status` | proxy address, capture on/off, number of flows and trace lines, id of the newest one, certificate path, which apps, devices and hosts are recorded (`recordOnly`, `recordNever`), where apps send trace lines (`traceUrl` for code on this Mac, `traceUrlViaProxy` for code whose traffic goes through the proxy) |
 | `list_flows`, `search_flows` | captured flows as short rows, filtered by host, URL, method, client (a device's IP address or a program's name), status or rule; full-text search |
 | `get_flow` | one flow with headers and decoded bodies; long bodies come in pages |
 | `wait_for_flows` | waits for flows that match to finish, for "do something, then see what it sent" |

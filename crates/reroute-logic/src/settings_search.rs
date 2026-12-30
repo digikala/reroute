@@ -25,6 +25,8 @@ pub enum SettingsItem {
     IgnoreCertErrors,
     TraceLines,
     MaxFlows,
+    /// Which apps, devices and hosts are recorded.
+    Record,
     Skip,
     Theme,
     AutoCheck,
@@ -36,7 +38,7 @@ pub enum SettingsItem {
 
 /// Every item. Of those that match equally well, the earlier one is listed first, so the
 /// ones asked for most lead.
-const ITEMS: [SettingsItem; 22] = [
+const ITEMS: [SettingsItem; 23] = [
     SettingsItem::ProxyPort,
     SettingsItem::SystemProxy,
     SettingsItem::Certificate,
@@ -53,6 +55,7 @@ const ITEMS: [SettingsItem; 22] = [
     SettingsItem::IgnoreCertErrors,
     SettingsItem::TraceLines,
     SettingsItem::MaxFlows,
+    SettingsItem::Record,
     SettingsItem::Skip,
     SettingsItem::Theme,
     SettingsItem::AutoCheck,
@@ -99,6 +102,7 @@ impl SettingsItem {
             SettingsItem::IgnoreCertErrors => "Ignore certificate errors of servers".into(),
             SettingsItem::TraceLines => "Accept trace lines from apps".into(),
             SettingsItem::MaxFlows => "Keep at most this many flows".into(),
+            SettingsItem::Record => "Record: apps and hosts".into(),
             SettingsItem::Skip => "Skip: hosts left encrypted".into(),
             SettingsItem::Theme => "Theme".into(),
             SettingsItem::AutoCheck => "Check for updates automatically".into(),
@@ -127,6 +131,7 @@ impl SettingsItem {
             | SettingsItem::AllowLan
             | SettingsItem::IgnoreCertErrors
             | SettingsItem::TraceLines
+            | SettingsItem::Record
             | SettingsItem::Skip
             | SettingsItem::Theme
             | SettingsItem::AutoCheck
@@ -142,7 +147,7 @@ impl SettingsItem {
             (Some(Card::Android), _) => "Android",
             (Some(Card::Ios), _) => "iOS",
             (Some(Card::Agents), _) => "AI agents · MCP",
-            (None, SettingsItem::Skip) => "Settings",
+            (None, SettingsItem::Record | SettingsItem::Skip) => "Settings",
             (
                 None,
                 SettingsItem::Theme
@@ -176,6 +181,7 @@ impl SettingsItem {
             SettingsItem::IgnoreCertErrors => "ssl tls self-signed staging insecure upstream",
             SettingsItem::TraceLines => "logs logging",
             SettingsItem::MaxFlows => "limit maximum history memory",
+            SettingsItem::Record => "recording capture only never ignore exclude noise devices",
             SettingsItem::Skip => "ignore exclude bypass ssl tls pinning certificate passthrough",
             SettingsItem::Theme => "appearance dark light system contrast colors colours mode",
             SettingsItem::AutoCheck | SettingsItem::CheckNow => "version upgrade release",
@@ -283,6 +289,9 @@ mod tests {
             ("wi-fi", AllowLan),
             ("self-signed", IgnoreCertErrors),
             ("pinning", Skip),
+            ("record", Record),
+            ("recording", Record),
+            ("ignore", Record),
             ("adb", AndroidProxy),
             ("claude", AgentsCommand),
             ("network_security_config", AndroidSnippet),

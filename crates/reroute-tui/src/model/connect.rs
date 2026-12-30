@@ -62,6 +62,10 @@ pub enum ConnectStop {
     AllowLan,
     IgnoreCertErrors,
     TraceLines,
+    // Record: apps and hosts
+    /// The text areas of what is recorded and what never is, one name per line.
+    RecordOnly,
+    RecordNever,
     // Skip: hosts left encrypted
     /// The skip list's text area, one host per line.
     SkipField,
@@ -74,6 +78,14 @@ pub enum ConnectStop {
 }
 
 impl ConnectStop {
+    /// The text areas: they take more keys than a single-line field.
+    pub fn is_list(self) -> bool {
+        matches!(
+            self,
+            ConnectStop::RecordOnly | ConnectStop::RecordNever | ConnectStop::SkipField
+        )
+    }
+
     /// The single-line fields: where letters are typed and Esc first leaves.
     pub fn is_field(self) -> bool {
         matches!(
@@ -81,6 +93,8 @@ impl ConnectStop {
             ConnectStop::AgentsPort
                 | ConnectStop::Port
                 | ConnectStop::MaxFlows
+                | ConnectStop::RecordOnly
+                | ConnectStop::RecordNever
                 | ConnectStop::SkipField
                 | ConnectStop::Endpoint
         )
@@ -100,6 +114,7 @@ impl ConnectStop {
             Discard | Save | Port | MaxFlows | AllowLan | IgnoreCertErrors | TraceLines => {
                 ConnectPart::Settings
             }
+            RecordOnly | RecordNever => ConnectPart::Record,
             SkipField => ConnectPart::Skip,
             Endpoint | AutoCheck | CheckNow | ShowDetails | Theme => ConnectPart::Settings,
         })
@@ -184,6 +199,9 @@ pub struct SettingsForm {
     pub allow_lan: bool,
     pub ignore_upstream_cert_errors: bool,
     pub accept_trace_lines: bool,
+    /// What is recorded and what never is, as typed: one app, device or host per line.
+    pub record_only: String,
+    pub record_never: String,
     /// The skip list as typed: one host per line.
     pub skip: String,
     pub endpoint: String,
@@ -242,6 +260,8 @@ pub fn engine_of(form: &SettingsForm, saved: &Settings) -> Settings {
     next.allow_lan = form.allow_lan;
     next.ignore_upstream_cert_errors = form.ignore_upstream_cert_errors;
     next.accept_trace_lines = form.accept_trace_lines;
+    next.record_only = skip_lines(&form.record_only);
+    next.record_never = skip_lines(&form.record_never);
     next.ssl_exclude = skip_lines(&form.skip);
     next
 }
@@ -252,6 +272,8 @@ fn same_engine(a: &Settings, b: &Settings) -> bool {
         && a.allow_lan == b.allow_lan
         && a.ignore_upstream_cert_errors == b.ignore_upstream_cert_errors
         && a.accept_trace_lines == b.accept_trace_lines
+        && a.record_only == b.record_only
+        && a.record_never == b.record_never
         && a.ssl_exclude.join("\n") == b.ssl_exclude.join("\n")
 }
 
@@ -268,6 +290,8 @@ pub fn saved_form(
         allow_lan: settings.allow_lan,
         ignore_upstream_cert_errors: settings.ignore_upstream_cert_errors,
         accept_trace_lines: settings.accept_trace_lines,
+        record_only: settings.record_only.join("\n"),
+        record_never: settings.record_never.join("\n"),
         skip: settings.ssl_exclude.join("\n"),
         endpoint: update_prefs
             .map(|prefs| prefs.endpoint.clone())
@@ -412,6 +436,9 @@ pub struct ConnectState {
     pub max_flows: Field,
     pub mcp_port: Field,
     pub endpoint: Field,
+    /// The text areas of what is recorded and what never is (three rows).
+    pub record_only: Editor,
+    pub record_never: Editor,
     /// The skip list's text area (`Textarea` of the app, four rows).
     pub skip: Editor,
     pub theme: Select,
@@ -455,6 +482,8 @@ impl Default for ConnectState {
             max_flows: field(""),
             mcp_port: field(""),
             endpoint: field("").placeholder("built-in address"),
+            record_only: Editor::new("").placeholder("everything"),
+            record_never: Editor::new("").placeholder("nothing"),
             skip: Editor::new("").placeholder("*.apple.com"),
             theme: select(theme_options(), "system").label("Theme"),
             done: Done::default(),
@@ -479,6 +508,16 @@ impl ConnectState {
         self.android_rows
             .retain(|serial, _| listed.iter().any(|device| &device.serial == serial));
         self.android = android;
+    }
+
+    /// The text area at `stop`, when it is one.
+    pub fn editor_mut(&mut self, stop: ConnectStop) -> Option<&mut Editor> {
+        Some(match stop {
+            ConnectStop::RecordOnly => &mut self.record_only,
+            ConnectStop::RecordNever => &mut self.record_never,
+            ConnectStop::SkipField => &mut self.skip,
+            _ => return None,
+        })
     }
 
     pub fn field_mut(&mut self, stop: ConnectStop) -> Option<&mut Field> {
@@ -580,6 +619,20 @@ mod tests {
         typed.skip = "a.test\nb.test".into();
         let changed = changes(Some(&typed), Some(&saved), Some(&prefs()), Some(&mcp(9191)));
         assert!(changed.engine && !changed.restarts);
+    }
+
+    #[test]
+    fn what_is_recorded_is_saved_line_by_line_without_a_restart() {
+        let saved = Settings::default();
+        let mut typed = form(&saved);
+        typed.record_only = "My App\n\n *.shop.test ".into();
+        typed.record_never = "ads.test".into();
+        let next = engine_of(&typed, &saved);
+        assert_eq!(next.record_only, ["My App", "*.shop.test"]);
+        assert_eq!(next.record_never, ["ads.test"]);
+        let changed = changes(Some(&typed), Some(&saved), Some(&prefs()), Some(&mcp(9191)));
+        assert!(changed.engine && !changed.restarts);
+        assert_eq!(form(&next).record_only, "My App\n*.shop.test");
     }
 
     #[test]

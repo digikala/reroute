@@ -54,7 +54,9 @@ impl Flows {
                     flows_changed = true;
                     for flow in flows {
                         if !self.by_id.contains_key(&flow.id) {
-                            self.order.push(flow.id);
+                            // At the end, but for a flow that waited for its app's name.
+                            let at = self.order.iter().rposition(|&id| id < flow.id);
+                            self.order.insert(at.map_or(0, |at| at + 1), flow.id);
                         }
                         self.by_id.insert(flow.id, flow);
                     }

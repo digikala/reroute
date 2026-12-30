@@ -163,6 +163,30 @@ impl ContextMenu {
         cx.notify();
     }
 
+    /// What the menu shows: a separator as "-", the entry in effect with a "✓".
+    #[cfg(test)]
+    pub fn labels(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .map(|item| match item {
+                MenuItem::Item(entry) if entry.checked == Some(true) => {
+                    format!("✓ {}", entry.label)
+                }
+                MenuItem::Item(entry) => entry.label.to_string(),
+                MenuItem::Separator => "-".into(),
+            })
+            .collect()
+    }
+
+    /// What choosing the entry does.
+    #[cfg(test)]
+    pub fn action(&self, label: &str) -> Option<OnSelect> {
+        self.items.iter().find_map(|item| match item {
+            MenuItem::Item(entry) if entry.label == label => Some(entry.on_select.clone()),
+            _ => None,
+        })
+    }
+
     fn dismiss(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if self.closed {
             return;

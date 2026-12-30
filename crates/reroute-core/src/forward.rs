@@ -34,6 +34,7 @@ impl HttpHandler for Handler {
 
         // CONNECT and WebSocket upgrades go back to hudsucker, which tunnels or relays them.
         if req.method() == Method::CONNECT {
+            self.pipeline.connection_opened(ctx.client_addr);
             if let Some(authority) = req.uri().authority() {
                 if self.pipeline.is_ssl_excluded(authority.host()) {
                     self.pipeline.record_tunnel(authority.as_str(), &context);

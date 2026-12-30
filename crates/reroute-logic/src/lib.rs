@@ -17,6 +17,7 @@ pub mod networks;
 pub mod pairing;
 pub mod pins;
 pub mod platform;
+pub mod recording;
 pub mod redirect_parts;
 pub mod script_completion;
 pub mod settings_search;

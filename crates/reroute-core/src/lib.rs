@@ -6,6 +6,7 @@
 //! - [`rules`] defines mocks, redirects, scripts and exposed ports.
 //! - [`kv`] is the key-value store scripts share, kept across runs.
 //! - [`devices`] is the list of devices paired to use the exposed ports that ask for it.
+//! - [`recording`] says which apps, devices and hosts are recorded.
 //! - [`network`] lists the networks this Mac is on, for telling a device which address to use.
 //!
 //! The crate has no UI dependency, so it can be driven from tests and from the
@@ -23,6 +24,7 @@ pub mod kv;
 mod limits;
 pub mod network;
 pub mod pipeline;
+pub mod recording;
 pub mod rules;
 pub mod script;
 pub mod store;

@@ -69,6 +69,7 @@ pub enum ConnectPart {
     Ios,
     Agents,
     Settings,
+    Record,
     Skip,
     /// One thing on the page, as the command bar finds it.
     Item(SettingsItem),

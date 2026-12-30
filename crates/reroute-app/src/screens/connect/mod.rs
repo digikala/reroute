@@ -161,6 +161,7 @@ struct PartBounds {
     ios: BoundsCell,
     agents: BoundsCell,
     settings: BoundsCell,
+    record: BoundsCell,
     skip: BoundsCell,
 }
 
@@ -169,6 +170,8 @@ struct Inputs {
     max_flows: Entity<InputState>,
     mcp_port: Entity<InputState>,
     endpoint: Entity<InputState>,
+    record_only: Entity<TextareaState>,
+    record_never: Entity<TextareaState>,
     skip: Entity<TextareaState>,
     theme: Entity<SelectState<Options>>,
 }
@@ -200,6 +203,16 @@ impl ConnectScreen {
             max_flows: cx.new(|cx| input_state("", window, cx)),
             mcp_port: cx.new(|cx| input_state(draft::DEFAULT_MCP_PORT.to_string(), window, cx)),
             endpoint: cx.new(|cx| input_state("built-in address", window, cx)),
+            record_only: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(3)
+                    .placeholder("everything")
+            }),
+            record_never: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(3)
+                    .placeholder("nothing")
+            }),
             skip: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(4)
@@ -245,16 +258,13 @@ impl ConnectScreen {
                     }
                 },
             ),
-            cx.subscribe_in(
-                &inputs.skip,
-                window,
-                |this, input, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        let value = input.read(cx).value().to_string();
-                        this.edit(|form| form.skip = value, window, cx);
-                    }
-                },
-            ),
+            list_field(&inputs.record_only, window, cx, |form, text| {
+                form.record_only = text
+            }),
+            list_field(&inputs.record_never, window, cx, |form, text| {
+                form.record_never = text
+            }),
+            list_field(&inputs.skip, window, cx, |form, text| form.skip = text),
             // Out of a field with Esc the focus goes to the window; it comes back to the
             // screen, as it would rest on the page in the web UI.
             cx.on_focus_out(&focus, window, |this, _, window, cx| {
@@ -529,10 +539,14 @@ impl ConnectScreen {
         set_if_changed(&self.inputs.port, shown(form.port), window, cx);
         set_if_changed(&self.inputs.max_flows, shown(form.max_flows), window, cx);
         set_if_changed(&self.inputs.endpoint, form.endpoint, window, cx);
-        if self.inputs.skip.read(cx).value() != form.skip {
-            self.inputs
-                .skip
-                .update(cx, |input, cx| input.set_value(form.skip, window, cx));
+        for (input, text) in [
+            (&self.inputs.record_only, form.record_only),
+            (&self.inputs.record_never, form.record_never),
+            (&self.inputs.skip, form.skip),
+        ] {
+            if input.read(cx).value() != text {
+                input.update(cx, |input, cx| input.set_value(text, window, cx));
+            }
         }
     }
 
@@ -595,12 +609,16 @@ impl ConnectScreen {
             ConnectPart::Ios => (&self.bounds.ios, Some(self.headings.ios.clone())),
             ConnectPart::Agents => (&self.bounds.agents, Some(self.headings.agents.clone())),
             ConnectPart::Settings => (&self.bounds.settings, Some(self.headings.settings.clone())),
-            // Settings and Skip exist once the settings are loaded.
+            // Settings, Record and Skip exist once the settings are loaded.
+            ConnectPart::Record if loaded => (
+                &self.bounds.record,
+                Some(self.inputs.record_only.read(cx).focus_handle(cx)),
+            ),
             ConnectPart::Skip if loaded => (
                 &self.bounds.skip,
                 Some(self.inputs.skip.read(cx).focus_handle(cx)),
             ),
-            ConnectPart::Skip => return,
+            ConnectPart::Record | ConnectPart::Skip => return,
             ConnectPart::Item(item) => return self.go_to(item, window, cx),
         };
         let target = bounds.get();
@@ -744,6 +762,25 @@ fn number_field(
             if matches!(event, InputEvent::Change) {
                 let n = digits(&input.read(cx).value());
                 this.edit(|form| set(form, n), window, cx);
+            }
+        },
+    )
+}
+
+/// A list of the form, one name per line: the text as typed.
+fn list_field(
+    input: &Entity<TextareaState>,
+    window: &mut Window,
+    cx: &mut Context<ConnectScreen>,
+    set: fn(&mut SettingsForm, String),
+) -> Subscription {
+    cx.subscribe_in(
+        input,
+        window,
+        move |this, input, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                let text = input.read(cx).value().to_string();
+                this.edit(|form| set(form, text), window, cx);
             }
         },
     )

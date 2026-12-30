@@ -31,9 +31,27 @@ impl ClientNames {
         if !addr.ip().is_loopback() {
             return addr.ip().to_string();
         }
+        self.known(addr)
+            .unwrap_or_else(|| LOCAL_FALLBACK.to_string())
+    }
+
+    /// The name of the client, unless it is a program that is still being looked up.
+    pub fn known(&self, addr: SocketAddr) -> Option<String> {
+        if !addr.ip().is_loopback() {
+            return Some(addr.ip().to_string());
+        }
         match self.cache.lock().unwrap().get(&addr) {
-            Some(Entry::Known(name)) => name.clone(),
-            _ => LOCAL_FALLBACK.to_string(),
+            Some(Entry::Known(name)) => Some(name.clone()),
+            _ => None,
+        }
+    }
+
+    /// Drops the name kept for `addr`: a new connection from a port that was used before
+    /// can be another program's.
+    pub fn forget(&self, addr: SocketAddr) {
+        let mut cache = self.cache.lock().unwrap();
+        if matches!(cache.get(&addr), Some(Entry::Known(_))) {
+            cache.remove(&addr);
         }
     }
 
@@ -46,7 +64,13 @@ impl ClientNames {
         {
             let mut cache = self.cache.lock().unwrap();
             match cache.get_mut(&addr) {
-                Some(Entry::Known(_)) => return,
+                Some(Entry::Known(name)) => {
+                    // It landed since the entry was stored.
+                    let name = name.clone();
+                    drop(cache);
+                    store.set_client(id, name);
+                    return;
+                }
                 Some(Entry::Pending(waiting)) => {
                     waiting.push(id);
                     return;
@@ -75,10 +99,9 @@ impl ClientNames {
                 Some(Entry::Pending(waiting)) => waiting,
                 _ => Vec::new(),
             };
-            if name != LOCAL_FALLBACK {
-                for id in waiting {
-                    store.set_client(id, name.clone());
-                }
+            // Also when no program was found: a flow may be waiting for the answer.
+            for id in waiting {
+                store.set_client(id, name.clone());
             }
         });
     }

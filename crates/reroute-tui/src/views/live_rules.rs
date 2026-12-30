@@ -1,7 +1,8 @@
 //! `LiveRules` of `crates/reroute-app/src/views/live_rules.rs`
 //! (`src/components/LiveRules.tsx`): what Reroute is doing to the traffic right now, one
 //! chip per tool that has rules switched on, and on the right how many hosts are left
-//! encrypted. Shown on capture only.
+//! encrypted; before that, what is recorded once that is not everything (the app says it
+//! always, having the room). Shown on capture only.
 //!
 //! The strip wraps as the app's `flex-wrap` does. Each chip and the skipped-hosts button
 //! is a stop of the Tab order; Enter or Space presses the one with the focus, a click
@@ -14,6 +15,7 @@ use ratatui::text::Span;
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
+use reroute_logic::recording::recording_label;
 use reroute_logic::tools::{live_rules, LivePort};
 
 use crate::actions::{self, Action};
@@ -32,6 +34,8 @@ pub enum LiveItem {
     Tool(RuleToolView),
     /// Exposed ports, at one of its rules when given.
     Port(Option<String>),
+    /// Connect, at the Record setting.
+    Recording,
     /// Connect, at the Skip setting.
     Skipped,
 }
@@ -125,11 +129,22 @@ fn chips(model: &Model) -> Vec<(LiveChip, LiveItem)> {
     chips
 }
 
-/// Every stop of the strip, in Tab order: the chips, then the skipped hosts.
+/// Every stop of the strip, in Tab order: the chips, what is recorded, then the skipped
+/// hosts.
 fn items(model: &Model) -> Vec<LiveItem> {
     let mut items: Vec<LiveItem> = chips(model).into_iter().map(|(_, item)| item).collect();
+    if recording(model).is_some() {
+        items.push(LiveItem::Recording);
+    }
     items.push(LiveItem::Skipped);
     items
+}
+
+/// What is recorded, unless that is everything.
+fn recording(model: &Model) -> Option<String> {
+    let settings = model.app.settings.as_ref()?;
+    (!settings.record_only.is_empty() || !settings.record_never.is_empty())
+        .then(|| recording_label(Some(settings)))
 }
 
 fn skipped(model: &Model) -> usize {
@@ -146,16 +161,18 @@ const GAP: u16 = 1;
 const CAPTION: &str = "LIVE RULES";
 const NOTHING: &str = "no rules on";
 
-/// What the strip lays out, before the skipped hosts at the right.
+/// What the strip lays out, before what is recorded and the skipped hosts at the right.
 enum Piece {
     Caption,
     Chip(usize),
     Nothing,
+    Recording,
     Skipped,
 }
 
-/// Where each piece goes: its line, column and width. The skipped hosts sit at the right
-/// end of the last line, or alone on the next one when they do not fit.
+/// Where each piece goes: its line, column and width. What is recorded and the skipped
+/// hosts sit at the right end of the last line, or alone on the next one when they do not
+/// fit.
 fn layout(model: &Model, columns: u16) -> Vec<(Piece, u16, u16, u16)> {
     let chips = chips(model);
     let mut pieces = vec![(Piece::Caption, width(CAPTION) as u16)];
@@ -184,10 +201,20 @@ fn layout(model: &Model, columns: u16) -> Vec<(Piece, u16, u16, u16)> {
         x += w;
     }
     let w = width(&skipped_label(skipped(model))) as u16;
-    if x + GAP + w > right {
+    let before = recording(model).map_or(0, |label| width(&label) as u16 + 2 * GAP);
+    if x + GAP + before + w > right {
         line += 1;
     }
     let at = right.saturating_sub(w).max(PAD);
+    if before > 0 {
+        let from = at.saturating_sub(before).max(PAD);
+        placed.push((
+            Piece::Recording,
+            line,
+            from,
+            at.saturating_sub(from).saturating_sub(2 * GAP),
+        ));
+    }
     placed.push((Piece::Skipped, line, at, w.min(right.saturating_sub(at))));
     placed
 }
@@ -221,7 +248,8 @@ pub fn draw(f: &mut Frame, area: Rect, model: &mut Model, theme: &Theme) {
     let focus = model.focus == Focus::LiveRules;
     let stop = model.frame.live.stop;
     let chips = chips(model);
-    let skipped_stop = chips.len();
+    let recording_stop = chips.len();
+    let skipped_stop = count.saturating_sub(1);
     let mut hits = Vec::new();
     for (piece, line, x, w) in layout(model, area.width) {
         let y = area.y + line;
@@ -243,6 +271,17 @@ pub fn draw(f: &mut Frame, area: Rect, model: &mut Model, theme: &Theme) {
                     Paragraph::new(Span::styled(NOTHING, theme.dim_text())),
                     rect,
                 );
+            }
+            Piece::Recording => {
+                let style = if focus && stop == recording_stop {
+                    super::focused(theme.text(), theme)
+                } else {
+                    theme.text()
+                };
+                let label = recording(model).unwrap_or_default();
+                let label = crate::widgets::truncate(&label, rect.width as usize);
+                f.render_widget(Paragraph::new(Span::styled(label, style)), rect);
+                hits.push((rect, recording_stop));
             }
             Piece::Skipped => {
                 let style = if focus && stop == skipped_stop {
@@ -271,6 +310,7 @@ fn press(model: &mut Model, item: LiveItem) {
                 ..ToolTarget::default()
             },
         ),
+        LiveItem::Recording => model.ui.open_connect(Some(ConnectPart::Record)),
         LiveItem::Skipped => model.ui.open_connect(Some(ConnectPart::Skip)),
     };
 }
@@ -424,6 +464,30 @@ mod tests {
         let last = *model.frame.live.hits.last().unwrap();
         model.update(Msg::Term(click_at(last.0.x + 1, last.0.y)));
         assert_eq!(model.ui.view, View::Connect);
+    }
+
+    #[test]
+    fn what_is_recorded_is_said_once_it_is_not_everything() {
+        let mut model = rules_on();
+        assert!(!strip(&mut model, 120).contains("recording"));
+        let settings = model.app.settings.as_mut().unwrap();
+        settings.record_only = vec!["My App".into()];
+        settings.record_never = vec!["ads.test".into(), "*.apple.com".into()];
+        for columns in [80, 120, 200] {
+            let drawn = strip(&mut model, columns);
+            assert!(
+                drawn.contains("recording only 1, never 2  HTTPS decrypted"),
+                "{drawn}"
+            );
+        }
+        let at = items(&model)
+            .iter()
+            .position(|item| *item == LiveItem::Recording)
+            .unwrap();
+        let rect = model.frame.live.hits[at].0;
+        model.update(Msg::Term(click_at(rect.x + 1, rect.y)));
+        assert_eq!(model.ui.view, View::Connect);
+        assert_eq!(model.ui.connect_focus.part, Some(ConnectPart::Record));
     }
 
     #[test]

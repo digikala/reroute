@@ -86,6 +86,7 @@ fn main() {
     });
     if let Some(mock) = &mock {
         mock.persist_files_in(data_dir.join("mock-files.json"));
+        mock.set_recording(reroute_host::files::load_settings(&data_dir).record_filter());
     }
     let (host, external_changes) = match bridge::start_host(&data_dir, mock) {
         Ok(started) => started,

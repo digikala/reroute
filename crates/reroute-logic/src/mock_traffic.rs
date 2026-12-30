@@ -26,6 +26,7 @@ use std::time::Duration;
 use reroute_core::flow::{
     BodyData, FlowDetail, FlowEvent, FlowSource, FlowState, FlowSummary, FlowTag, Header,
 };
+use reroute_core::recording::{RecordFilter, Verdict};
 use reroute_core::rules::redirect;
 use reroute_core::{DeviceList, Rules, SearchScope, TraceLevel, TraceLine};
 use reroute_host::system::adb::AndroidDevice;
@@ -519,6 +520,7 @@ struct State {
     next_id: u64,
     capturing: bool,
     accept_trace_lines: bool,
+    recording: RecordFilter,
     flows: HashMap<u64, FlowSummary>,
     /// Flow ids in the order they were made, which is the order of the events.
     flow_order: Vec<u64>,
@@ -772,6 +774,7 @@ impl Mock {
             next_id: 1,
             capturing: true,
             accept_trace_lines,
+            recording: RecordFilter::default(),
             flows: HashMap::new(),
             flow_order: Vec::new(),
             trace_lines: HashMap::new(),
@@ -849,6 +852,11 @@ impl Mock {
 
     pub fn set_accept_trace_lines(&self, accept: bool) {
         self.state().accept_trace_lines = accept;
+    }
+
+    /// Which apps, devices and hosts the live traffic is listed for.
+    pub fn set_recording(&self, filter: RecordFilter) {
+        self.state().recording = filter;
     }
 
     pub fn get_flow(&self, id: u64) -> Option<FlowDetail> {
@@ -1031,9 +1039,19 @@ impl Mock {
         }
         let pending = state.make_flow(now, false);
         let id = pending.id;
-        events.push(FlowEvent::Upsert {
-            flows: vec![pending],
-        });
+        if state
+            .recording
+            .verdict(&pending.host, Some(&pending.client))
+            == Verdict::Record
+        {
+            events.push(FlowEvent::Upsert {
+                flows: vec![pending],
+            });
+        } else {
+            state.flows.remove(&id);
+            state.templates.remove(&id);
+            state.flow_order.retain(|&other| other != id);
+        }
         Some((events, id))
     }
 

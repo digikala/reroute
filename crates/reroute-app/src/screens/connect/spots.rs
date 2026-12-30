@@ -120,6 +120,7 @@ impl ConnectScreen {
             SettingsItem::MaxFlows => Some(inputs.max_flows.focus_handle(cx)),
             SettingsItem::AgentsPort => Some(inputs.mcp_port.focus_handle(cx)),
             SettingsItem::UpdateServer => Some(inputs.endpoint.focus_handle(cx)),
+            SettingsItem::Record => Some(inputs.record_only.focus_handle(cx)),
             SettingsItem::Skip => Some(inputs.skip.focus_handle(cx)),
             SettingsItem::Theme => Some(inputs.theme.focus_handle(cx)),
             _ => self.control(item).cloned(),

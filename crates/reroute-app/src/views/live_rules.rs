@@ -1,6 +1,6 @@
 //! `LiveRules` of `src/components/LiveRules.tsx`: what Reroute is doing to the traffic
-//! right now, one chip per tool that has rules switched on, and on the right how many
-//! hosts are left encrypted. Shown on capture only.
+//! right now, one chip per tool that has rules switched on, and on the right what is
+//! recorded and how many hosts are left encrypted. Shown on capture only.
 
 use gpui::{div, prelude::*, px, App, Entity, MouseButton, Role, SharedString, Window};
 
@@ -13,6 +13,7 @@ use crate::widgets::focus_ring;
 use crate::widgets::live_chip::{live_chip, Tone};
 use crate::widgets::reveal::stop;
 use crate::widgets::tooltip::tooltip;
+use reroute_logic::recording::recording_label;
 use reroute_logic::tools::{live_rules, LivePort};
 
 #[derive(IntoElement)]
@@ -83,6 +84,10 @@ impl RenderOnce for LiveRules {
             .settings
             .as_ref()
             .map_or(0, |settings| settings.ssl_exclude.len());
+        let recording = recording_label(app.settings.as_ref());
+        let picky = app.settings.as_ref().is_some_and(|settings| {
+            !settings.record_only.is_empty() || !settings.record_never.is_empty()
+        });
         let open: Vec<&LivePort> = live
             .ports
             .iter()
@@ -132,7 +137,7 @@ impl RenderOnce for LiveRules {
             }
         });
 
-        let skip_ui = ui.clone();
+        let (record_ui, skip_ui) = (ui.clone(), ui.clone());
         // `flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3.5 py-1.5
         // font-mono text-[11px]`
         div()
@@ -162,12 +167,31 @@ impl RenderOnce for LiveRules {
                 this.child(div().text_color(t.faint).child("no rules on"))
             })
             .child(
-                // `ml-auto text-faint hover:text-fg`
+                // Brighter once something is left out, which is why a request may be missing.
+                stop(
+                    div()
+                        .id("live-recording")
+                        .role(Role::Button)
+                        .ml_auto()
+                        .mr(px(8.))
+                        .text_color(if picky { t.fg } else { t.faint })
+                        .hover(|s| s.text_color(t.fg))
+                        .focus_visible(|s| s.shadow(focus_ring(&t)))
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .on_click(move |_, _, cx| {
+                            record_ui
+                                .update(cx, |ui, cx| ui.open_connect(Some(ConnectPart::Record), cx))
+                        })
+                        .tooltip(tooltip("Choose which apps and hosts are recorded"))
+                        .child(recording),
+                ),
+            )
+            .child(
+                // `text-faint hover:text-fg`
                 stop(
                     div()
                         .id("live-skipped")
                         .role(Role::Button)
-                        .ml_auto()
                         .text_color(t.faint)
                         .hover(|s| s.text_color(t.fg))
                         .focus_visible(|s| s.shadow(focus_ring(&t)))

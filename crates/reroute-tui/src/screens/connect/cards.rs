@@ -1,11 +1,12 @@
 //! What Connect shows, top to bottom: the heading of `mod.rs` (ConnectScreen.tsx), the
 //! four cards of `cards.rs` (This Mac, Android, iOS, AI agents) and the settings of
 //! `settings.rs` (the heading row with unsaved, the error, Discard and Save; then
-//! Engine, Skip: hosts left encrypted, Updates and look). The copy is the app's.
+//! Engine, Record: apps and hosts, Skip: hosts left encrypted, Updates and look). The
+//! copy is the app's.
 //!
 //! What differs from the app, and why:
-//! - The skip list's text area is `widgets::editor`, four lines tall, without the app's
-//!   drag grip (a terminal row is the unit; the editor scrolls instead).
+//! - The text areas of Record and Skip are `widgets::editor`, without the app's drag grip
+//!   (a terminal row is the unit; the editor scrolls instead).
 //! - "Proxy set" says "Clear proxy" while it has the focus: the app shows it while the
 //!   pointer is on it, and a terminal has no hover.
 //! - The `install cli` button of PLAN.md decision 1 is on This Mac; the app has none.
@@ -764,6 +765,40 @@ fn engine_group(model: &Model, theme: &Theme, iw: u16) -> Block {
     b
 }
 
+/// The lines each list of the Record group shows (`rows(3)`).
+const RECORD_ROWS: u16 = 3;
+
+fn record_group(model: &Model, theme: &Theme, iw: u16) -> Block {
+    let mut b = Block::new(iw);
+    if form(model).is_none() {
+        return b;
+    }
+    b.head(ConnectPart::Record);
+    b.row(Row::new().spans(legend(
+        theme,
+        "Record: apps and hosts",
+        heading_focused(model, ConnectPart::Record),
+    )));
+    b.blank();
+    for (stop, label) in [
+        (S::RecordOnly, "Only these"),
+        (S::RecordNever, "Never these"),
+    ] {
+        b.para(0, label, theme.muted_text());
+        let rows = RECORD_ROWS + 2;
+        b.item(stop, 0, iw, rows, Kind::Editor);
+        for _ in 0..rows {
+            b.blank();
+        }
+    }
+    b.para(
+        0,
+        "One app, device or host per line, * allowed. The rest is not listed but still passes through, and rules still apply to it.",
+        theme.muted_text(),
+    );
+    b
+}
+
 /// The lines the skip list's text area shows (`rows(4)`).
 const SKIP_ROWS: u16 = 4;
 
@@ -925,6 +960,17 @@ fn grid(theme: &Theme, cards: Vec<(Block, Option<Block>)>, cols: u16, cw: u16) -
     out
 }
 
+/// The narrowest settings group: its longest checkbox label still fits.
+const MIN_GROUP: u16 = 53;
+
+/// The columns of the four settings groups: two by two rather than one alone in a row.
+fn group_columns(width: u16) -> u16 {
+    match columns(width, 4, MIN_GROUP, GAP) {
+        3 => 2,
+        cols => cols,
+    }
+}
+
 /// The whole page at `width` columns.
 pub fn build(model: &Model, theme: &Theme, width_: u16) -> Block {
     let mut page = Block::new(width_);
@@ -962,10 +1008,10 @@ pub fn build(model: &Model, theme: &Theme, width_: u16) -> Block {
         page.para(0, "Loading the settings…", theme.dim_text());
         return page;
     }
-    let cols = columns(width_, 3, MIN_CARD, GAP);
+    let cols = group_columns(width_);
     let cw = (width_ - GAP * (cols - 1)) / cols;
     let iw = cw.saturating_sub(4);
-    let groups = [engine_group, skip_group, updates_group]
+    let groups = [engine_group, record_group, skip_group, updates_group]
         .into_iter()
         .map(|make| (make(model, theme, iw), None))
         .collect();

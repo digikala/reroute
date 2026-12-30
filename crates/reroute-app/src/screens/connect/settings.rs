@@ -1,14 +1,16 @@
-//! `src/features/connect/SettingsGroups.tsx`: the settings under the cards, in three
-//! groups (Engine; Skip: hosts left encrypted; Updates and look), with the heading row
-//! of ConnectScreen.tsx above them (unsaved, the error, Discard and Save).
+//! `src/features/connect/SettingsGroups.tsx`: the settings under the cards, in four
+//! groups (Engine; Record: apps and hosts; Skip: hosts left encrypted; Updates and look),
+//! with the heading row of ConnectScreen.tsx above them (unsaved, the error, Discard and
+//! Save).
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Div, Focusable as _, FontWeight, SharedString, Window,
+    div, prelude::*, px, AnyElement, Context, Div, Entity, Focusable as _, FontWeight,
+    SharedString, Window,
 };
 use reroute_host::update::UpdateCheck;
 
 use super::parts::{bounds_probe, error_line, rich, BoundsCell};
-use super::{columns, ConnectScreen};
+use super::{columns, ConnectScreen, TextareaState};
 use crate::assets;
 use crate::model::ui::Dialog;
 use crate::theme::Tokens;
@@ -135,7 +137,11 @@ impl ConnectScreen {
             ];
         };
         let restarts = self.changes(cx).restarts;
-        let cols = columns(window.viewport_size().width - px(48.), 3);
+        // Four groups: two by two rather than one alone in a row.
+        let cols = match columns(window.viewport_size().width - px(48.), 4) {
+            3 => 2,
+            cols => cols,
+        };
 
         let option = |item: SettingsItem,
                       id: &'static str,
@@ -261,6 +267,65 @@ impl ConnectScreen {
                         .child("Saving restarts the proxy: the port or network access changed."),
                 )
             });
+
+        // One of the two lists: a caption over its field, as the skip list has.
+        let names = |id: &'static str,
+                     caption: &'static str,
+                     input: &Entity<TextareaState>,
+                     cx: &mut Context<Self>| {
+            let focus = input.focus_handle(cx);
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .text_size(px(11.))
+                .text_color(t.muted)
+                .child(
+                    div()
+                        .id(id)
+                        .on_click({
+                            let focus = focus.clone();
+                            move |_, window, cx| window.focus(&focus, cx)
+                        })
+                        .child(caption),
+                )
+                .child(reveal(
+                    &focus,
+                    gpui_component::input::Textarea::new(input)
+                        .w_full()
+                        .rounded(px(5.))
+                        .border_color(t.strong)
+                        .bg(t.field)
+                        .font_family(assets::MONO)
+                        .text_size(px(12.))
+                        .line_height(gpui::relative(1.6))
+                        .text_color(t.fg),
+                ))
+        };
+        let record = group(t, "Record: apps and hosts", 10., Some(&self.bounds.record))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(self.spot(SettingsItem::Record, t))
+                    .child(names(
+                        "settings-record-only-label",
+                        "Only these",
+                        &self.inputs.record_only,
+                        cx,
+                    ))
+                    .child(names(
+                        "settings-record-never-label",
+                        "Never these",
+                        &self.inputs.record_never,
+                        cx,
+                    )),
+            )
+            .child(div().text_size(px(12.)).text_color(t.muted).child(
+                "One app, device or host per line, * allowed. The rest is not listed but still passes through, and rules still apply to it.",
+            ));
 
         let skip = group(
             t,
@@ -398,6 +463,7 @@ impl ConnectScreen {
                 .grid_cols(cols)
                 .gap(px(16.))
                 .child(engine)
+                .child(record)
                 .child(skip)
                 .child(updates)
                 .into_any_element(),

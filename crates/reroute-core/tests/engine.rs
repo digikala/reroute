@@ -951,6 +951,88 @@ async fn excluded_host_is_tunnelled_untouched() {
     assert_eq!(flow.host, format!("localhost:{}", origin.port()));
 }
 
+#[tokio::test]
+async fn only_what_is_picked_is_recorded_and_the_rest_still_goes_through() {
+    let (a, b) = (
+        spawn_origin("A", false).await,
+        spawn_origin("B", false).await,
+    );
+    let (host_a, host_b) = (
+        format!("127.0.0.1:{}", a.port()),
+        format!("127.0.0.1:{}", b.port()),
+    );
+    let h = start(
+        Settings {
+            record_only: vec![host_a.clone()],
+            ..Settings::default()
+        },
+        Rules::default(),
+    )
+    .await;
+    let client = h.client_builder().build().unwrap();
+    let get = |host: &str| {
+        let request = client.get(format!("http://{host}/x"));
+        async move { request.send().await.unwrap().status() }
+    };
+    assert_eq!(get(&host_a).await, 200);
+    assert_eq!(get(&host_b).await, 200);
+    assert_eq!((a.hits(), b.hits()), (1, 1));
+    assert_eq!(h.flows(1).await[0].host, host_a);
+
+    // A new choice counts from the next request on.
+    h.engine
+        .apply_settings(Settings {
+            record_never: vec![host_a.clone()],
+            ..h.engine.settings().await
+        })
+        .await;
+    assert_eq!(get(&host_a).await, 200);
+    assert_eq!(a.hits(), 2);
+    h.flows(1).await;
+}
+
+/// The client of these tests is their own process, which `lsof` names after the binary.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn an_app_is_recorded_or_left_out_by_its_name() {
+    let origin = spawn_origin("A", false).await;
+    let url = format!("http://127.0.0.1:{}/x", origin.port());
+    let binary = std::env::current_exe().unwrap();
+    let me = binary.file_name().unwrap().to_str().unwrap().to_string();
+
+    let h = start(
+        Settings {
+            record_only: vec![me.clone()],
+            ..Settings::default()
+        },
+        Rules::default(),
+    )
+    .await;
+    let client = h.client_builder().build().unwrap();
+    // The second one comes by the same connection, whose app is known by then.
+    for _ in 0..2 {
+        assert_eq!(client.get(&url).send().await.unwrap().status(), 200);
+    }
+    let flows = h.flows(2).await;
+    assert!(flows.iter().all(|flow| flow.client == me), "{flows:#?}");
+    assert!(flows.iter().all(|flow| flow.status == Some(200)));
+
+    h.engine.store().clear(None);
+    h.engine
+        .apply_settings(Settings {
+            record_only: vec![],
+            record_never: vec![me],
+            ..h.engine.settings().await
+        })
+        .await;
+    let stranger = h.client_builder().build().unwrap();
+    assert_eq!(stranger.get(&url).send().await.unwrap().status(), 200);
+    assert_eq!(origin.hits(), 3);
+    // Long enough for the name to be found.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(h.engine.store().is_empty());
+}
+
 // ---------------------------------------------------------------- mocks
 
 #[tokio::test]

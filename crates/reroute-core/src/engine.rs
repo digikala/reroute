@@ -8,6 +8,7 @@ use crate::kv::KvStore;
 use crate::limits;
 use crate::network::{self, Network};
 use crate::pipeline::Pipeline;
+use crate::recording::RecordFilter;
 use crate::rules::{ExposedPort, Rules};
 use crate::store::FlowStore;
 use crate::upstream;
@@ -31,6 +32,10 @@ pub struct Settings {
     pub max_flows: usize,
     /// Take trace lines that apps send to the proxy's `/trace` page.
     pub accept_trace_lines: bool,
+    /// The apps, devices and hosts to record (wildcards allowed); everything while empty.
+    pub record_only: Vec<String>,
+    /// The apps, devices and hosts never to record (wildcards allowed).
+    pub record_never: Vec<String>,
 }
 
 impl Default for Settings {
@@ -42,7 +47,16 @@ impl Default for Settings {
             ignore_upstream_cert_errors: false,
             max_flows: 10_000,
             accept_trace_lines: true,
+            record_only: Vec::new(),
+            record_never: Vec::new(),
         }
+    }
+}
+
+impl Settings {
+    /// Which traffic is recorded.
+    pub fn record_filter(&self) -> RecordFilter {
+        RecordFilter::new(&self.record_only, &self.record_never)
     }
 }
 
@@ -117,6 +131,7 @@ impl Engine {
 
         let ca = CertificateAuthority::load_or_create(&data_dir.join("ca"))?;
         let store = Arc::new(FlowStore::new(settings.max_flows));
+        store.set_recording(settings.record_filter());
         let client = upstream::build_client(settings.ignore_upstream_cert_errors)
             .map_err(|e| EngineError::Tls(e.to_string()))?;
         let devices = Arc::new(DeviceAccess::new());
@@ -213,6 +228,7 @@ impl Engine {
         let previous = std::mem::replace(&mut inner.settings, settings.clone());
 
         self.store.set_max_flows(settings.max_flows);
+        self.store.set_recording(settings.record_filter());
         self.pipeline.configure(
             &settings.ssl_exclude,
             settings.port,
@@ -425,12 +441,16 @@ mod tests {
                 ssl_exclude: vec!["*.apple.com".into(), "*.icloud.com".into()],
                 ignore_upstream_cert_errors: true,
                 max_flows: 5000,
-                accept_trace_lines: false
+                accept_trace_lines: false,
+                // From before there was a choice: everything.
+                record_only: Vec::new(),
+                record_never: Vec::new(),
             }
         );
 
         let saved = serde_json::to_string_pretty(&settings).unwrap();
         assert!(saved.contains("\"acceptTraceLines\": false"), "{saved}");
+        assert!(saved.contains("\"recordOnly\": []"), "{saved}");
         assert_eq!(serde_json::from_str::<Settings>(&saved).unwrap(), settings);
     }
 }

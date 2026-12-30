@@ -1,19 +1,19 @@
 //! `Sources` of `crates/reroute-app/src/views/sources.rs` (Sources.tsx): the left
 //! column. All flows, Trace, the pinned hosts (sorted by the chosen order, or arranged
 //! by dragging), the apps on this machine, the devices and the hosts, each a scope of
-//! the flow table; a menu on every host (pin, copy, skip, clear) and a field that
-//! filters the hosts. The rows and what is folded are `model/sources.rs`.
+//! the flow table; a menu on every host (pin, copy, record, skip, clear), app and
+//! device (record, clear) and a field that filters the hosts. The rows and what is folded are `model/sources.rs`.
 //!
 //! The app's rows are buttons, each its own Tab stop; here the list is one stop with a
 //! cursor (↑ ↓ and `j k g G ^d ^u`, PageUp/PageDown, Home/End), Enter or Space presses
 //! what the cursor is on, → and ← fold an app's or a device's hosts (← from a host goes
 //! up to its app) and walk the Pinned caption's `all` and sort buttons, the menu key or
-//! Shift+F10 opens the host's menu, Alt+↑ and Alt+↓ move a pinned host as a drag does.
+//! Shift+F10 opens the row's menu, Alt+↑ and Alt+↓ move a pinned host as a drag does.
 //! The filter field is the next stop. Only the rows on screen are drawn.
 //!
 //! The mouse: a click opens a row (on a pinned host, the release does, so that a press
 //! can become a drag to another place), a click on `▸`/`▾` folds, a right click opens
-//! the host's menu, the wheel scrolls. As in the app, a click on a row does not take the
+//! the row's menu, the wheel scrolls. As in the app, a click on a row does not take the
 //! focus.
 
 use crossterm::event::MouseEventKind;
@@ -24,17 +24,19 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
+use reroute_core::FlowSummary;
 use reroute_logic::filters::Scope;
 use reroute_logic::pins::move_pinned;
+use reroute_logic::recording::{change_recording, record_choices, Named, EDIT_RECORDING};
 
 use super::context_menu;
 use crate::actions;
 use crate::model::frame::{MenuCommand, MenuEntry, MenuItem, MenuOwner, Target};
 use crate::model::sources::{
-    without_port, Item, Opens, Part, Press, RowItem, Rows, SectionItem, SourceHit, SourcesCommand,
-    PINNED_SORT_LABELS,
+    is_device, without_port, Item, MenuOf, Opens, Part, Press, RowItem, Rows, SectionItem,
+    SourceHit, SourcesCommand, PINNED_SORT_LABELS,
 };
-use crate::model::ui::View;
+use crate::model::ui::{ConnectPart, View};
 use crate::model::{Focus, Model};
 use crate::msg::HostRequest;
 use crate::theme::Theme;
@@ -71,7 +73,12 @@ pub fn sync_mounted(model: &mut Model, columns: u16) {
 }
 
 fn rows(model: &mut Model) -> Rows {
-    model.sources.rows(&model.flows, &model.ui, &model.devices)
+    model.sources.rows(
+        &model.flows,
+        &model.ui,
+        &model.devices,
+        model.app.settings.as_ref(),
+    )
 }
 
 // ---------------------------------------------------------------------------- drawing
@@ -185,6 +192,8 @@ fn row_line(row: &RowItem, cursor: bool, w: usize, theme: &Theme) -> Line<'stati
             .fg(theme.fg)
             .bg(theme.select)
             .add_modifier(Modifier::BOLD)
+    } else if row.left_out {
+        Style::new().fg(theme.faint)
     } else {
         Style::new().fg(theme.muted)
     };
@@ -527,7 +536,7 @@ fn menu_by_key(model: &mut Model, rows: &Rows) {
     let Some((_, Item::Row(row))) = rows.items.get(index) else {
         return;
     };
-    let Some(host) = row.menu_host.clone() else {
+    let Some(menu) = row.menu.clone() else {
         return;
     };
     let at = index
@@ -540,7 +549,14 @@ fn menu_by_key(model: &mut Model, rows: &Rows) {
         })
         .or_else(|| model.frame.hit.rect(Target::Region(Focus::Sources)))
         .map_or(Position::new(0, 0), |r| Position::new(r.x + 2, r.y + 1));
-    host_menu(model, host, at);
+    row_menu(model, menu, at);
+}
+
+fn row_menu(model: &mut Model, menu: MenuOf, at: Position) {
+    match menu {
+        MenuOf::Host(host) => host_menu(model, host, at),
+        MenuOf::Client(client) => client_menu(model, client, at),
+    }
 }
 
 /// Alt+↑ and Alt+↓ on a pinned host: one place up or down, as a drag would put it.
@@ -662,8 +678,8 @@ pub fn handle_mouse(model: &mut Model, mouse: &MouseEvent) -> bool {
             Some(Target::Source(SourceHit::Row(row))) => {
                 if let Some((rows, index)) = drawn_item(model, row) {
                     if let Some((_, Item::Row(item))) = rows.items.get(index) {
-                        if let Some(host) = item.menu_host.clone() {
-                            host_menu(model, host, at);
+                        if let Some(menu) = item.menu.clone() {
+                            row_menu(model, menu, at);
                         }
                     }
                 }
@@ -758,19 +774,65 @@ fn entry(label: &str, command: SourcesCommand) -> MenuEntry {
     MenuEntry::new(label, MenuCommand::Sources(command))
 }
 
-/// `host_menu`: Pin or Unpin, Copy host, Skip this host, Clear flows of this host.
+/// `record_entries`: whether `name` is recorded, and the way to the lists in the settings.
+fn record_entries(model: &Model, name: &str, named: Named) -> Vec<MenuItem> {
+    let choices = model
+        .app
+        .settings
+        .as_ref()
+        .map(|settings| record_choices(settings, name, named))
+        .unwrap_or_default();
+    let mut items: Vec<MenuItem> = choices
+        .into_iter()
+        .map(|choice| {
+            let command = SourcesCommand::Record(name.to_string(), choice.change);
+            MenuItem::Item(entry(&choice.label, command).checked(choice.checked))
+        })
+        .collect();
+    items.push(MenuItem::Item(entry(
+        EDIT_RECORDING,
+        SourcesCommand::EditRecording,
+    )));
+    items
+}
+
+/// `client_menu`: whether the app or device is recorded, Clear flows of it.
+fn client_menu(model: &mut Model, client: String, at: Position) {
+    let named = if is_device(&client) {
+        Named::Device
+    } else {
+        Named::App
+    };
+    let mut items = record_entries(model, &client, named);
+    items.push(MenuItem::Separator);
+    items.push(MenuItem::Item(
+        entry(
+            &format!("Clear flows of this {}", named.word()),
+            SourcesCommand::ClearClient(client),
+        )
+        .danger(),
+    ));
+    context_menu::open(model, MenuOwner::SourcesHost, at, items);
+}
+
+/// `host_menu`: Pin or Unpin, Copy host, whether it is recorded, Skip this host, Clear
+/// flows of this host.
 fn host_menu(model: &mut Model, host: String, at: Position) {
     let pinned = model.ui.pinned_hosts.contains(&host);
-    let items = vec![
+    let mut items = vec![
         MenuItem::Item(entry(
             if pinned { "Unpin" } else { "Pin" },
             SourcesCommand::TogglePin(host.clone()),
         )),
         MenuItem::Item(entry("Copy host", SourcesCommand::CopyHost(host.clone()))),
         MenuItem::Separator,
+    ];
+    items.extend(record_entries(model, &host, Named::Host));
+    items.extend([
+        MenuItem::Separator,
         MenuItem::Item(entry("Skip this host", SourcesCommand::Skip(host.clone()))),
         MenuItem::Item(entry("Clear flows of this host", SourcesCommand::ClearHost(host)).danger()),
-    ];
+    ]);
     context_menu::open(model, MenuOwner::SourcesHost, at, items);
 }
 
@@ -809,20 +871,33 @@ pub fn run_command(model: &mut Model, command: SourcesCommand) {
             }
         }
         SourcesCommand::Skip(host) => skip_host(model, &host),
-        SourcesCommand::ClearHost(host) => {
-            let ids: Vec<u64> = model
-                .flows
-                .by_id
-                .values()
-                .filter(|flow| flow.host == host)
-                .map(|flow| flow.id)
-                .collect();
-            model.requests.push(HostRequest::ClearFlows(Some(ids)));
+        SourcesCommand::ClearHost(host) => clear_flows(model, |flow| flow.host == host),
+        SourcesCommand::ClearClient(client) => clear_flows(model, |flow| flow.client == client),
+        SourcesCommand::Record(name, change) => {
+            if let Some(settings) = &model.app.settings {
+                let (next, said) = change_recording(settings, &name, change);
+                model.requests.push(HostRequest::SaveSettings(next.clone()));
+                model.sources.recording = Some((next, said));
+            }
+        }
+        SourcesCommand::EditRecording => {
+            model.dirty |= model.ui.open_connect(Some(ConnectPart::Record));
         }
         SourcesCommand::Sort(sort) => {
             model.dirty |= model.ui.set_pinned_sort(sort, &mut model.prefs);
         }
     }
+}
+
+fn clear_flows(model: &mut Model, of: impl Fn(&FlowSummary) -> bool) {
+    let ids: Vec<u64> = model
+        .flows
+        .by_id
+        .values()
+        .filter(|flow| of(flow))
+        .map(|flow| flow.id)
+        .collect();
+    model.requests.push(HostRequest::ClearFlows(Some(ids)));
 }
 
 /// Skip this host: left encrypted from now on, saved with the settings. The message
@@ -841,8 +916,16 @@ fn skip_host(model: &mut Model, host: &str) {
     model.sources.skipping.push(name);
 }
 
-/// The host answered a save of the settings: a skip from the menu says so.
+/// The host answered a save of the settings: a choice of what is recorded, once it is in
+/// effect, and a skip from the menu say so.
 pub fn settings_saved(model: &mut Model) {
+    if let Some((next, said)) = model.sources.recording.take() {
+        // A save that failed has said so itself.
+        if model.app.settings.as_ref() == Some(&next) {
+            model.toast(said);
+        }
+        return;
+    }
     if model.sources.skipping.is_empty() {
         return;
     }
@@ -1164,6 +1247,10 @@ mod tests {
                 "Pin",
                 "Copy host",
                 "-",
+                "Record only this host",
+                "Don't record this host",
+                "Choose what is recorded…",
+                "-",
                 "Skip this host",
                 "Clear flows of this host"
             ]
@@ -1224,6 +1311,59 @@ mod tests {
         key(&mut model, KeyCode::Menu);
         choose(&mut model, "Copy host");
         assert!(model.ui.toast.is_none());
+    }
+
+    #[test]
+    fn the_menu_of_an_app_chooses_whether_it_is_recorded() {
+        let mut model = model(120, 40);
+        model.app.settings = Some(reroute_core::Settings::default());
+        let _ = column(&mut model);
+        model.focus = Focus::Sources;
+        let adb = row_rect(&model, "client:adb");
+        send(
+            &mut model,
+            mouse(MouseEventKind::Down(MouseButton::Right), adb.x + 6, adb.y),
+        );
+        assert_eq!(
+            labels(&model),
+            [
+                "Record only this app",
+                "Don't record this app",
+                "Choose what is recorded…",
+                "-",
+                "Clear flows of this app"
+            ]
+        );
+        choose(&mut model, "Don't record this app");
+        let asked = model.take_requests();
+        let [HostRequest::SaveSettings(settings)] = asked.as_slice() else {
+            panic!("{asked:?}");
+        };
+        assert_eq!(settings.record_never, ["adb"]);
+        // Nothing is said while it is saved, nor when that fails (the save says it).
+        assert!(model.ui.toast.is_none());
+        model.update(Msg::Host(HostResult::SettingsSaved {
+            settings: settings.clone(),
+            result: Ok(model.app.status.clone().unwrap()),
+        }));
+        assert_eq!(
+            model.ui.toast.as_ref().map(|t| t.text.as_str()),
+            Some("adb is not recorded from now on")
+        );
+        // Its flows from before stay, quieter.
+        let rows = super::rows(&mut model);
+        let left_out: Vec<&str> = rows
+            .items
+            .iter()
+            .filter_map(|(key, item)| match item {
+                Item::Row(row) if row.left_out => Some(key.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(left_out, ["client:adb"]);
+
+        run_command(&mut model, SourcesCommand::EditRecording);
+        assert_eq!(model.ui.connect_focus.part, Some(ConnectPart::Record));
     }
 
     #[test]

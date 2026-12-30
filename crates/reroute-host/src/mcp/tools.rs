@@ -410,13 +410,17 @@ impl RerouteTools {
     async fn get_status(&self) -> ToolResult {
         let status = self.core.status().await;
         let rules = self.core.engine.rules().await;
+        let settings = self.core.engine.settings().await;
         let mut out = serde_json::to_value(&status).map_err(|e| e.to_string())?;
         out["proxyUrl"] = json!(format!("http://127.0.0.1:{}", status.engine.port));
         out["caCertPath"] = json!(self.core.engine.ca().cert_path.to_string_lossy());
         out["flowCount"] = json!(self.store().len());
         out["lastFlowId"] = json!(self.store().last_id());
         out["traceLineCount"] = json!(self.store().trace_line_count());
-        out["acceptTraceLines"] = json!(self.core.engine.settings().await.accept_trace_lines);
+        out["acceptTraceLines"] = json!(settings.accept_trace_lines);
+        // Why a request an agent waits for may not be listed.
+        out["recordOnly"] = json!(settings.record_only);
+        out["recordNever"] = json!(settings.record_never);
         out["traceUrl"] = json!(format!(
             "http://127.0.0.1:{}{TRACE_PATH}",
             status.engine.port

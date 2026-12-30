@@ -4,10 +4,11 @@
 //! flows, so sorting both by id gives the order in which things happened.
 
 use crate::flow::{Flow, FlowDetail, FlowEvent, FlowSummary, SearchScope};
+use crate::recording::{RecordFilter, Verdict};
 use crate::trace::{NewTraceLine, TraceLine};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
@@ -17,6 +18,9 @@ pub const MAX_TRACE_LINES: usize = 10_000;
 struct Inner {
     flows: HashMap<u64, Flow>,
     order: VecDeque<u64>,
+    /// Flows that may turn out not to be recorded: it depends on the app, whose name is
+    /// being looked up. Nobody is shown them until `set_client` brings it.
+    held: HashMap<u64, Flow>,
     /// Sorted by id.
     trace_lines: VecDeque<TraceLine>,
 }
@@ -26,6 +30,7 @@ pub struct FlowStore {
     next_id: AtomicU64,
     max_flows: AtomicUsize,
     capturing: AtomicBool,
+    recording: RwLock<Arc<RecordFilter>>,
     events: broadcast::Sender<FlowEvent>,
 }
 
@@ -37,11 +42,13 @@ impl FlowStore {
             inner: Mutex::new(Inner {
                 flows: HashMap::new(),
                 order: VecDeque::new(),
+                held: HashMap::new(),
                 trace_lines: VecDeque::new(),
             }),
             next_id: AtomicU64::new(1),
             max_flows: AtomicUsize::new(max_flows.max(1)),
             capturing: AtomicBool::new(true),
+            recording: RwLock::default(),
             events,
         }
     }
@@ -52,6 +59,15 @@ impl FlowStore {
 
     pub fn set_capturing(&self, capturing: bool) {
         self.capturing.store(capturing, Ordering::Relaxed);
+    }
+
+    /// Which apps, devices and hosts are recorded from now on.
+    pub fn set_recording(&self, filter: RecordFilter) {
+        *self.recording.write().unwrap() = Arc::new(filter);
+    }
+
+    fn recording(&self) -> Arc<RecordFilter> {
+        Arc::clone(&self.recording.read().unwrap())
     }
 
     pub fn set_max_flows(&self, max_flows: usize) {
@@ -177,17 +193,39 @@ impl FlowStore {
         id
     }
 
-    /// Names the sender of a flow or trace line, once it has been looked up. No-op when the
-    /// entry is gone.
+    /// Names the sender of a flow or trace line, once it has been looked up. A flow held
+    /// back until then is recorded or dropped. No-op when the entry is gone.
     pub fn set_client(&self, id: u64, name: String) {
+        let recording = self.recording();
+        let mut evicted = Vec::new();
+        let mut gone = false;
         let event = {
             let mut inner = self.inner.lock().unwrap();
-            if let Some(flow) = inner.flows.get_mut(&id) {
+            if let Some(mut flow) = inner.held.remove(&id) {
+                if recording.verdict(&flow.summary.host, Some(&name)) != Verdict::Record {
+                    return;
+                }
+                flow.summary.client = name;
+                let summary = flow.summary.clone();
+                evicted = self.keep(&mut inner, id, flow);
+                // Newer ones filled the list while it waited: nobody has seen it.
+                gone = evicted.contains(&id);
+                evicted.retain(|&other| other != id);
+                FlowEvent::Upsert {
+                    flows: vec![summary],
+                }
+            } else if let Some(flow) = inner.flows.get_mut(&id) {
+                if flow.summary.client == name {
+                    return;
+                }
                 flow.summary.client = name;
                 FlowEvent::Upsert {
                     flows: vec![flow.summary.clone()],
                 }
             } else if let Ok(index) = inner.trace_lines.binary_search_by_key(&id, |line| line.id) {
+                if inner.trace_lines[index].client == name {
+                    return;
+                }
                 inner.trace_lines[index].client = name;
                 FlowEvent::TraceLines {
                     lines: vec![inner.trace_lines[index].clone()],
@@ -196,7 +234,50 @@ impl FlowStore {
                 return;
             }
         };
-        let _ = self.events.send(event);
+        if !evicted.is_empty() {
+            let _ = self.events.send(FlowEvent::Removed { ids: evicted });
+        }
+        if !gone {
+            let _ = self.events.send(event);
+        }
+    }
+
+    /// Stores a new flow if capture is running and its app and host are recorded, and
+    /// returns its id. `named` says whether the client in it is the one that sent it, or
+    /// stands in until `set_client`; when the app decides, the flow waits for that.
+    pub fn record(&self, mut flow: Flow, named: bool) -> Option<u64> {
+        if !self.capturing() {
+            return None;
+        }
+        let client = named.then_some(flow.summary.client.as_str());
+        match self.recording().verdict(&flow.summary.host, client) {
+            Verdict::Record => Some(self.insert(flow)),
+            Verdict::Leave => None,
+            Verdict::AskClient => {
+                let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+                flow.summary.id = id;
+                self.inner.lock().unwrap().held.insert(id, flow);
+                Some(id)
+            }
+        }
+    }
+
+    /// Puts a flow among those kept, in its place by id, and returns the ids of the ones
+    /// that made room for it.
+    fn keep(&self, inner: &mut Inner, id: u64, flow: Flow) -> Vec<u64> {
+        inner.flows.insert(id, flow);
+        // At the end, but for a flow that was held back while others came.
+        let at = inner.order.iter().rposition(|&other| other < id);
+        inner.order.insert(at.map_or(0, |at| at + 1), id);
+        let max = self.max_flows.load(Ordering::Relaxed);
+        let mut evicted = Vec::new();
+        while inner.order.len() > max {
+            if let Some(old) = inner.order.pop_front() {
+                inner.flows.remove(&old);
+                evicted.push(old);
+            }
+        }
+        evicted
     }
 
     /// Stores a new flow and returns its id. The id in `flow.summary` is overwritten.
@@ -204,19 +285,7 @@ impl FlowStore {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         flow.summary.id = id;
         let summary = flow.summary.clone();
-        let mut evicted = Vec::new();
-        {
-            let mut inner = self.inner.lock().unwrap();
-            inner.flows.insert(id, flow);
-            inner.order.push_back(id);
-            let max = self.max_flows.load(Ordering::Relaxed);
-            while inner.order.len() > max {
-                if let Some(old) = inner.order.pop_front() {
-                    inner.flows.remove(&old);
-                    evicted.push(old);
-                }
-            }
-        }
+        let evicted = self.keep(&mut self.inner.lock().unwrap(), id, flow);
         if !evicted.is_empty() {
             let _ = self.events.send(FlowEvent::Removed { ids: evicted });
         }
@@ -230,6 +299,10 @@ impl FlowStore {
     pub fn update(&self, id: u64, change: impl FnOnce(&mut Flow)) {
         let summary = {
             let mut inner = self.inner.lock().unwrap();
+            if let Some(flow) = inner.held.get_mut(&id) {
+                // Announced with the rest once it is known to be recorded.
+                return change(flow);
+            }
             let Some(flow) = inner.flows.get_mut(&id) else {
                 return;
             };
@@ -249,6 +322,7 @@ impl FlowStore {
                     let mut inner = self.inner.lock().unwrap();
                     inner.flows.clear();
                     inner.order.clear();
+                    inner.held.clear();
                     inner.trace_lines.clear();
                 }
                 let _ = self.events.send(FlowEvent::Cleared);
@@ -320,6 +394,96 @@ mod tests {
             "This Mac".into(),
             "127.0.0.1:5000".into(),
         )
+    }
+
+    fn filter(only: &[&str], never: &[&str]) -> RecordFilter {
+        let list = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>()
+        };
+        RecordFilter::new(&list(only), &list(never))
+    }
+
+    #[test]
+    fn a_flow_waits_for_its_app_before_it_is_shown() {
+        let store = FlowStore::new(100);
+        store.set_recording(filter(&["My App"], &[]));
+        let mut events = store.subscribe();
+
+        let mine = store.record(flow("/mine"), false).unwrap();
+        let other = store.record(flow("/other"), false).unwrap();
+        // What happens meanwhile is kept with it, unseen.
+        store.update(mine, |flow| flow.summary.status = Some(201));
+        assert!(store.is_empty());
+        assert!(events.try_recv().is_err());
+
+        // The later one lands first; the list stays in the order things happened.
+        store.set_recording(filter(&["My App", "Other App"], &[]));
+        store.set_client(other, "Other App".into());
+        store.set_client(mine, "My App".into());
+        let listed: Vec<(u64, String, Option<u16>)> = store
+            .snapshot()
+            .into_iter()
+            .map(|f| (f.id, f.client, f.status))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (mine, "My App".to_string(), Some(201)),
+                (other, "Other App".to_string(), Some(200))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_flow_of_an_app_that_is_not_recorded_leaves_no_trace() {
+        let store = FlowStore::new(100);
+        store.set_recording(filter(&[], &["mobileassetd", "ads.test"]));
+        let mut events = store.subscribe();
+        let id = store.record(flow("/a"), false).unwrap();
+        store.set_client(id, "mobileassetd".into());
+        // Late changes to it go nowhere.
+        store.update(id, |flow| flow.summary.status = Some(500));
+        assert!(store.detail(id).is_none());
+        assert!(events.try_recv().is_err());
+
+        // Named already, it is not stored at all, as for a host that is not recorded.
+        let mut named = flow("/b");
+        named.summary.client = "mobileassetd".into();
+        assert_eq!(store.record(named, true), None);
+        let mut ad = flow("/c");
+        ad.summary.host = "ads.test".into();
+        assert_eq!(store.record(ad, false), None);
+        assert!(store.is_empty());
+    }
+
+    #[test]
+    fn a_flow_that_waited_past_the_limit_is_never_announced() {
+        let store = FlowStore::new(2);
+        store.set_recording(filter(&["My App"], &[]));
+        let waited = store.record(flow("/waited"), false).unwrap();
+        for path in ["/a", "/b"] {
+            let mut named = flow(path);
+            named.summary.client = "My App".into();
+            store.record(named, true).unwrap();
+        }
+        let mut events = store.subscribe();
+        store.set_client(waited, "My App".into());
+        assert!(store.detail(waited).is_none());
+        assert_eq!(store.snapshot().len(), 2);
+        assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn clearing_also_drops_the_flows_that_wait() {
+        let store = FlowStore::new(100);
+        store.set_recording(filter(&["My App"], &[]));
+        let id = store.record(flow("/a"), false).unwrap();
+        store.clear(None);
+        store.set_client(id, "My App".into());
+        assert!(store.is_empty());
     }
 
     #[test]

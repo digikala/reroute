@@ -209,6 +209,7 @@ pub fn stops(model: &Model) -> Vec<Focus> {
             ConnectPart::Ios,
             ConnectPart::Agents,
             ConnectPart::Settings,
+            ConnectPart::Record,
             ConnectPart::Skip,
         ];
         let rank = |p: ConnectPart| parts.iter().position(|q| *q == p).unwrap_or(0);
@@ -376,11 +377,11 @@ fn viewport(model: &Model) -> u16 {
 }
 
 /// `bring_into_view`: the part's top a row below the top of the screen, its heading
-/// (or the skip list's field) focused, or an item in the middle with its control focused.
-/// Settings and Skip exist once the settings are loaded.
+/// (or the first field of Record and Skip) focused, or an item in the middle with its control focused.
+/// Settings, Record and Skip exist once the settings are loaded.
 fn bring_into_view(model: &mut Model, part: ConnectPart, loaded: bool) {
     let in_settings = match part {
-        ConnectPart::Skip => true,
+        ConnectPart::Record | ConnectPart::Skip => true,
         ConnectPart::Item(item) => item.card().is_none(),
         _ => false,
     };
@@ -401,10 +402,10 @@ fn bring_into_view(model: &mut Model, part: ConnectPart, loaded: bool) {
 fn landing(page: &page::Block, part: ConnectPart, viewport: u16) -> Option<(u16, Focus)> {
     let below_top = |top: u16| top.saturating_sub(1);
     let ConnectPart::Item(item) = part else {
-        let focus = if part == ConnectPart::Skip {
-            stop_focus(ConnectStop::SkipField)
-        } else {
-            heading(part)
+        let focus = match part {
+            ConnectPart::Record => stop_focus(ConnectStop::RecordOnly),
+            ConnectPart::Skip => stop_focus(ConnectStop::SkipField),
+            _ => heading(part),
         };
         return Some((below_top(page.head_y(part)?), focus));
     };
@@ -446,6 +447,7 @@ fn is_control_of(stop: ConnectStop, item: SettingsItem) -> bool {
         SettingsItem::IgnoreCertErrors => stop == S::IgnoreCertErrors,
         SettingsItem::TraceLines => stop == S::TraceLines,
         SettingsItem::MaxFlows => stop == S::MaxFlows,
+        SettingsItem::Record => stop == S::RecordOnly,
         SettingsItem::Skip => stop == S::SkipField,
         SettingsItem::Theme => stop == S::Theme,
         SettingsItem::AutoCheck => stop == S::AutoCheck,
@@ -476,6 +478,8 @@ fn sync_fields(model: &mut Model) {
     set_if_changed(&mut c.max_flows, shown(form.max_flows));
     set_if_changed(&mut c.endpoint, form.endpoint);
     // The same text leaves the cursor where it is (`Editor::set_text`).
+    c.record_only.set_text(&form.record_only);
+    c.record_never.set_text(&form.record_never);
     c.skip.set_text(&form.skip);
 }
 
@@ -828,23 +832,32 @@ fn refresh_ios(model: &mut Model) {
     model.dirty = true;
 }
 
-/// The skip list typed: the draft takes the text as it is, one host per line; saving
-/// trims it (`skip_lines`).
-fn skip_edited(model: &mut Model) {
-    let text = model.connect.skip.text();
-    edit(model, |form| form.skip = text);
+/// A list typed: the draft takes the text as it is, one name per line; saving trims it
+/// (`skip_lines`).
+fn list_edited(model: &mut Model, stop: ConnectStop) {
+    let Some(editor) = model.connect.editor_mut(stop) else {
+        return;
+    };
+    let text = editor.text();
+    edit(model, |form| match stop {
+        ConnectStop::RecordOnly => form.record_only = text,
+        ConnectStop::RecordNever => form.record_never = text,
+        _ => form.skip = text,
+    });
 }
 
-/// Keys in the skip list's text area: Tab goes on, Esc leaves it for its heading (once
-/// its find box is closed), the rest is the editor's, and what it leaves (Ctrl+S, Ctrl+K
-/// …) the window's.
-fn skip_key(model: &mut Model, key: &KeyEvent, event: &Event) -> bool {
-    let editor = &mut model.connect.skip;
+/// Keys in a list's text area: Tab goes on, Esc leaves it for its heading (once its find
+/// box is closed), the rest is the editor's, and what it leaves (Ctrl+S, Ctrl+K …) the
+/// window's.
+fn list_key(model: &mut Model, stop: ConnectStop, key: &KeyEvent, event: &Event) -> bool {
+    let Some(editor) = model.connect.editor_mut(stop) else {
+        return false;
+    };
     editor.focused = true;
     match key.code {
         KeyCode::Tab | KeyCode::BackTab => return false,
         KeyCode::Esc if !editor.find_open() => {
-            rest_on(model, heading(ConnectPart::Skip));
+            rest_on(model, heading(stop.part().unwrap_or(ConnectPart::Settings)));
             return true;
         }
         _ => {}
@@ -853,7 +866,7 @@ fn skip_key(model: &mut Model, key: &KeyEvent, event: &Event) -> bool {
         return false;
     }
     if editor.handle(event) == Some(WidgetEvent::Changed) {
-        skip_edited(model);
+        list_edited(model, stop);
     }
     model.dirty = true;
     true
@@ -1005,6 +1018,8 @@ fn press(model: &mut Model, stop: ConnectStop) {
         | ConnectStop::MaxFlows
         | ConnectStop::AgentsPort
         | ConnectStop::Endpoint
+        | ConnectStop::RecordOnly
+        | ConnectStop::RecordNever
         | ConnectStop::SkipField
         | ConnectStop::Theme => {}
     }
@@ -1084,8 +1099,8 @@ pub fn handle_key(model: &mut Model, key: &KeyEvent, event: &Event) -> bool {
         return true;
     }
     let stop = focused_stop(model);
-    if stop == Some(ConnectStop::SkipField) {
-        return skip_key(model, key, event);
+    if let Some(stop) = stop.filter(|s| s.is_list()) {
+        return list_key(model, stop, key, event);
     }
     if let Some(stop) = stop.filter(|s| s.is_field()) {
         return field_key(model, stop, key, event);
@@ -1183,11 +1198,10 @@ pub fn handle_paste(model: &mut Model, text: &str) {
     let Some(stop) = focused_stop(model).filter(|s| s.is_field()) else {
         return;
     };
-    if stop == ConnectStop::SkipField {
-        let editor = &mut model.connect.skip;
+    if let Some(editor) = model.connect.editor_mut(stop) {
         editor.focused = true;
         if editor.handle(&Event::Paste(text.to_string())) == Some(WidgetEvent::Changed) {
-            skip_edited(model);
+            list_edited(model, stop);
         }
         model.dirty = true;
         return;
@@ -1220,18 +1234,23 @@ pub fn handle_mouse(model: &mut Model, mouse: &MouseEvent, event: &Event) -> boo
         );
     }
     let inside = model.connect.area.contains(at);
-    // The skip list takes its own wheel, clicks and drags.
-    if model.frame.hit.at(at) == Some(Target::Connect(ConnectStop::SkipField))
-        || (matches!(mouse.kind, MouseEventKind::Drag(_)) && has(model, ConnectStop::SkipField))
-    {
+    // A list takes its own wheel, clicks and drags; a drag stays with the one it began in.
+    let dragged = focused_stop(model)
+        .filter(|stop| stop.is_list() && matches!(mouse.kind, MouseEventKind::Drag(_)));
+    let list = dragged.or_else(|| match model.frame.hit.at(at) {
+        Some(Target::Connect(stop)) if stop.is_list() => Some(stop),
+        _ => None,
+    });
+    if let Some(stop) = list {
         if click(event).is_some() {
-            rest_on(model, stop_focus(ConnectStop::SkipField));
+            rest_on(model, stop_focus(stop));
         }
-        let focused = has(model, ConnectStop::SkipField);
-        let editor = &mut model.connect.skip;
-        editor.focused = focused;
-        if editor.handle(event) == Some(WidgetEvent::Changed) {
-            skip_edited(model);
+        let focused = has(model, stop);
+        if let Some(editor) = model.connect.editor_mut(stop) {
+            editor.focused = focused;
+            if editor.handle(event) == Some(WidgetEvent::Changed) {
+                list_edited(model, stop);
+            }
         }
         model.dirty = true;
         return true;
@@ -1365,9 +1384,10 @@ pub fn draw(f: &mut Frame, area: Rect, model: &mut Model, theme: &Theme) {
                 }
             }
             Kind::Editor => {
-                let editor = &mut model.connect.skip;
-                editor.focused = focused;
-                editor.draw(f, rect, theme);
+                if let Some(editor) = model.connect.editor_mut(item.stop) {
+                    editor.focused = focused;
+                    editor.draw(f, rect, theme);
+                }
             }
             Kind::Select => {
                 let select = &mut model.connect.theme;

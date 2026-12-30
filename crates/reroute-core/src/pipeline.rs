@@ -12,6 +12,7 @@ use crate::flow::{
 };
 use crate::kv::KvStore;
 use crate::limits;
+use crate::recording::wildcard;
 use crate::rules::path_target::{self, parse_host_spec};
 use crate::rules::redirect::Target;
 use crate::rules::{mock, redirect, CompiledRules, ExposedPort, Route, Rules, ScriptRule};
@@ -172,6 +173,11 @@ impl Pipeline {
             .ssl_exclude
             .iter()
             .any(|pattern| pattern.is_match(host))
+    }
+
+    /// A client opened a new connection to go through the proxy.
+    pub fn connection_opened(&self, client_addr: SocketAddr) {
+        self.clients.forget(client_addr);
     }
 
     /// Notes a CONNECT tunnel that is passed through undecrypted.
@@ -918,12 +924,15 @@ impl Pipeline {
         }
     }
 
-    /// Stores the flow unless capture is paused. Requests are proxied either way.
-    fn insert(&self, flow: Flow, ctx: &RequestContext) -> Option<u64> {
-        if !self.store.capturing() {
-            return None;
+    /// Stores the flow unless capture is paused or its app or host is not recorded.
+    /// Requests are proxied either way.
+    fn insert(&self, mut flow: Flow, ctx: &RequestContext) -> Option<u64> {
+        let client = self.clients.known(ctx.client_addr);
+        let named = client.is_some();
+        if let Some(name) = client {
+            flow.summary.client = name;
         }
-        let id = self.store.insert(flow);
+        let id = self.store.record(flow, named)?;
         self.clients.resolve_later(ctx.client_addr, id, &self.store);
         Some(id)
     }
@@ -1593,21 +1602,7 @@ fn error_chain(err: &dyn StdError) -> String {
 
 /// Compiles an exclude-list entry such as `*.apple.com` into an anchored, case-insensitive regex.
 fn host_pattern(pattern: &str) -> Option<Regex> {
-    let pattern = pattern.trim();
-    if pattern.is_empty() {
-        return None;
-    }
-    let body: String = pattern
-        .chars()
-        .map(|c| {
-            if c == '*' {
-                ".*".to_string()
-            } else {
-                regex::escape(c.encode_utf8(&mut [0; 4]))
-            }
-        })
-        .collect();
-    Regex::new(&format!("(?i)^{body}$")).ok()
+    wildcard(pattern, true)
 }
 
 /// True when the request is a WebSocket handshake, which the forward proxy relays itself.
